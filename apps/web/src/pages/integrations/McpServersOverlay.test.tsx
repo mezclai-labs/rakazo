@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   test: vi.fn(),
   tools: vi.fn(),
   update: vi.fn(),
+  save: vi.fn(),
   agents: vi.fn(),
 }));
 const access = vi.hoisted(() => ({
@@ -144,15 +145,17 @@ vi.mock("@rakazo/ui-web", async () => {
       ({
         children,
         checked,
+        disabled,
         onCheckedChange,
       }: {
         children: ReactNode;
         checked: boolean;
+        disabled?: boolean;
         onCheckedChange: (checked: boolean) => void;
       }) =>
         createElement(
           "button",
-          { "aria-checked": checked, onClick: () => onCheckedChange(!checked) },
+          { "aria-checked": checked, disabled, onClick: () => onCheckedChange(!checked) },
           children,
         ),
     ],
@@ -238,6 +241,7 @@ beforeEach(() => {
   access.toolNames.mockReset();
   access.setToolAccess.mockReset();
   mocks.agents.mockReset();
+  mocks.save.mockReset();
   access.bots.mockReset().mockResolvedValue([]);
   organizations.current = { organizations: [], activeOrganizationId: null };
 });
@@ -1191,18 +1195,22 @@ it("shows the Redirect URI inside Advanced before a client ID is typed and links
   }
 });
 
-async function toolEditorFixtures(allowedTools: string[], allowAllTools = false) {
+async function toolEditorFixtures(
+  allowedTools: string[],
+  allowAllTools = false,
+  assignmentsPending?: Promise<void>,
+) {
   const chosen = { id: "chosen", name: "Editor" };
   const inherited = { id: "inherited", name: "Reader" };
-  mocks.list.mockReset().mockResolvedValue([
-    {
-      ...oauthServer("Notes"),
-      allBots: true,
-      envKeys: [],
-      fileKeys: [],
-      headerKeys: [],
-    },
-  ]);
+  const savedServer = {
+    ...oauthServer("Notes"),
+    allBots: true,
+    revision: 1,
+    envKeys: [],
+    fileKeys: [],
+    headerKeys: [],
+  };
+  mocks.list.mockReset().mockResolvedValue([savedServer]);
   access.bots.mockResolvedValue([chosen, inherited]);
   const assignment: BotMcpServer = {
     id: "notes-editor",
@@ -1214,21 +1222,23 @@ async function toolEditorFixtures(allowedTools: string[], allowAllTools = false)
     updatedAt: "2026-10-30T00:00:00.000Z",
   };
   access.all.mockResolvedValue([assignment]);
+  if (assignmentsPending) {
+    access.all.mockImplementationOnce(async () => {
+      await assignmentsPending;
+      return [assignment];
+    });
+  }
   access.toolNames.mockResolvedValue(["read.Notes", "resume"]);
   access.setToolAccess.mockImplementation(async (input) => ({ ...assignment, ...input }));
   const host = document.createElement("div");
   const root = createRoot(host);
+  const button = (label: string) => {
+    const dialog = host.querySelector("[role=dialog] [role=dialog]") ?? host;
+    return Array.from(dialog.querySelectorAll("button")).find((item) => item.textContent === label);
+  };
   const click = async (label: string) => {
-    const button = await vi.waitFor(() => {
-      const dialog = host.querySelector("[role=dialog] [role=dialog]") ?? host;
-      const found = Array.from(dialog.querySelectorAll("button")).find(
-        (item) => item.textContent === label,
-      );
-      expect(found).toBeDefined();
-      return found!;
-    });
-    expect(button.disabled).toBe(false);
-    await act(async () => button.click());
+    await vi.waitFor(() => expect(button(label)?.disabled).toBe(false));
+    await act(async () => button(label)!.click());
   };
   const toggle = async (name: string) => {
     const label = Array.from(host.querySelectorAll("label")).find((item) =>
@@ -1241,7 +1251,15 @@ async function toolEditorFixtures(allowedTools: string[], allowAllTools = false)
     await act(async () => (checkbox as HTMLButtonElement).click());
   };
   await act(async () => root.render(overlay("Notes")));
-  return { assignment, host, click, toggle, unmount: () => act(async () => root.unmount()) };
+  return {
+    assignment,
+    savedServer,
+    host,
+    button,
+    click,
+    toggle,
+    unmount: () => act(async () => root.unmount()),
+  };
 }
 
 it("shows inherited access as read-only and retries without dropping missing names or unsaved changes", async () => {
@@ -1296,6 +1314,100 @@ it("keeps all current tools, no tools, and all future tools as distinct choices"
       [{ id: ui.assignment.id, allowAllTools: false, allowedTools: ["read.Notes", "resume"] }],
       [{ id: ui.assignment.id, allowAllTools: false, allowedTools: [] }],
       [{ id: ui.assignment.id, allowAllTools: true, allowedTools: [] }],
+    ]);
+  } finally {
+    await ui.unmount();
+  }
+});
+
+it("restores remembered bot access when the Edit form opens before assignments arrive", async () => {
+  const assignments = deferred<void>();
+  const ui = await toolEditorFixtures(["read.Notes"], false, assignments.promise);
+  const option = (label: string) =>
+    Array.from(ui.host.querySelectorAll<HTMLButtonElement>("button[aria-checked]")).find(
+      (item) => item.textContent === label,
+    );
+  mocks.save.mockResolvedValue({ ...ui.savedServer, allBots: false, revision: 2 });
+  try {
+    await vi.waitFor(() => expect(option("All bots")?.disabled).toBe(true));
+    await act(async () => option("All bots")!.click());
+    expect(option("All bots")?.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => assignments.resolve());
+    await vi.waitFor(() => expect(option("All bots")?.disabled).toBe(false));
+    await act(async () => option("All bots")!.click());
+    expect(option("Editor")?.getAttribute("aria-checked")).toBe("true");
+    expect(option("Reader")?.getAttribute("aria-checked")).toBe("false");
+    await ui.click("Save");
+    expect(mocks.save.mock.calls).toEqual([
+      [expect.objectContaining({ id: "Notes", access: { allBots: false, botIds: ["chosen"] } })],
+    ]);
+    expect(access.setToolAccess).not.toHaveBeenCalled();
+  } finally {
+    await ui.unmount();
+  }
+});
+
+it("seeds selected tools only from fresh discovery after an endpoint edit", async () => {
+  const ui = await toolEditorFixtures([], true);
+  const endpoint = "https://updated.example.test/mcp";
+  const updated = { ...ui.savedServer, endpoint, revision: 2 };
+  mocks.update.mockReset().mockImplementation(async () => {
+    mocks.list.mockResolvedValue([updated]);
+    return updated;
+  });
+  const current = deferred<string[]>();
+  const refresh = deferred<string[]>();
+  access.toolNames
+    .mockResolvedValueOnce(["previous-tool"])
+    .mockReturnValueOnce(current.promise)
+    .mockReturnValueOnce(refresh.promise);
+  try {
+    await ui.click("Tool access");
+    await ui.click("Editor");
+    // Warm the first catalog without saving a tool policy.
+    await ui.click("Selected tools only");
+    expect(ui.host.textContent).toContain("previous-tool");
+    await ui.click("Cancel");
+    // The mock dialog renders inline, so resuming the underlying form here stands in for closing it.
+    const input = ui.host.querySelector<HTMLInputElement>("#mcp-endpoint")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        input,
+        endpoint,
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const saveServer = Array.from(ui.host.querySelectorAll("button")).find(
+      (item) => item.textContent === "Save",
+    );
+    await act(async () => saveServer!.click());
+    await vi.waitFor(() => expect(ui.host.querySelector("#mcp-name")).toBeNull());
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({ config: expect.objectContaining({ endpoint }) }),
+    );
+
+    await ui.click("Edit");
+    await ui.click("Tool access");
+    await ui.click("Editor");
+    await vi.waitFor(() => expect(access.toolNames).toHaveBeenCalledTimes(2));
+    expect(ui.button("Selected tools only")).toBeUndefined();
+    expect(ui.host.textContent).toContain("Loading tools");
+    await act(async () => current.resolve(["current-tool"]));
+    await vi.waitFor(() => expect(ui.button("Selected tools only")?.disabled).toBe(false));
+    // Switch bots to start another read with cached names for this revision.
+    await ui.click("Reader");
+    await ui.click("Editor");
+    await vi.waitFor(() => expect(access.toolNames).toHaveBeenCalledTimes(3));
+    expect(ui.button("Selected tools only")?.disabled).toBe(true);
+    await act(async () => ui.button("Selected tools only")!.click());
+    expect(ui.button("Save tool access")).toBeUndefined();
+    await act(async () => refresh.resolve(["current-tool", "resume"]));
+    await ui.click("Selected tools only");
+    expect(ui.host.textContent).not.toContain("previous-tool");
+    await ui.click("Save tool access");
+    expect(access.setToolAccess.mock.calls).toEqual([
+      [{ id: ui.assignment.id, allowAllTools: false, allowedTools: ["current-tool", "resume"] }],
     ]);
   } finally {
     await ui.unmount();

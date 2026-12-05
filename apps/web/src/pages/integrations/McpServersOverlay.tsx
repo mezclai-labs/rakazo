@@ -1,6 +1,6 @@
 import { t } from "@lingui/core/macro";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
-import type { BotMcpServer, McpServer } from "@rakazo/contracts";
+import type { McpServer } from "@rakazo/contracts";
 import { MCP_OAUTH_CLIENT_REQUIRED } from "@rakazo/contracts";
 import {
   connectionSharingOrganization,
@@ -137,14 +137,11 @@ export function McpServersOverlay({
     () => (botsQuery.data ?? []).filter((bot) => !bot.archivedAt),
     [botsQuery.data],
   );
-  const botAssignments = useMemo(() => {
-    const assignments = assignmentsQuery.data ?? [];
-    return Object.fromEntries(
-      bots.map((bot) => [bot.id, assignments.filter((assignment) => assignment.botId === bot.id)]),
-    ) as Record<string, BotMcpServer[]>;
-  }, [bots, assignmentsQuery.data]);
-  // replace() overwrites a bot's whole list, so changes wait for a read of every assignment.
-  const assignmentsReady = assignmentsQuery.isSuccess && !assignmentsQuery.isFetching;
+  // Changing membership sends the full chosen list, so wait for the saved assignments.
+  const assignmentsReady = assignmentsQuery.isSuccess && assignmentsQuery.fetchStatus === "idle";
+  const savedServer = editing && (servers.find((server) => server.id === editing.id) ?? editing);
+  const savedAccess = savedServer ? accessOf(savedServer) : { allBots: true, botIds: [] };
+  const formAccess = draft.access ?? savedAccess;
   const loadFailed = serversQuery.isError || botsQuery.isError || assignmentsQuery.isError;
   // A change sends the whole list of bots, so the next one waits until this one is shown.
   const agentsSave = useSave({
@@ -216,7 +213,7 @@ export function McpServersOverlay({
     resetForm();
     clearError();
     setEditing(server);
-    setDraft(mcpServerDraftFor(server, accessOf(server), showOAuthClient));
+    setDraft(mcpServerDraftFor(server, showOAuthClient));
     if (showOAuthClient) setFocusOAuthClient(true);
   }
 
@@ -227,6 +224,7 @@ export function McpServersOverlay({
   }, [focusOAuthClient, draft.advancedOpen]);
 
   async function saveServer() {
+    if (draft.access && !assignmentsReady) return;
     if (draft.transport === "stdio" && duplicateEnvNames(draft.envRows).size > 0) return;
     clearError();
     if (!draft.name.trim()) {
@@ -253,29 +251,32 @@ export function McpServersOverlay({
     }
     setSaving(true);
     try {
-      const config = mcpServerConfig(draft, editing);
-      if (editing) {
+      const config = mcpServerConfig(draft, savedServer);
+      if (savedServer) {
         const update = {
-          id: editing.id,
+          id: savedServer.id,
           config: {
             ...config,
-            slug: editing.slug,
-            description: editing.description,
-            enabled: editing.enabled,
+            slug: savedServer.slug,
+            description: savedServer.description,
+            enabled: savedServer.enabled,
           },
         };
-        await (sameMcpServerAccess(draft.access, accessOf(editing))
+        const updated = await (sameMcpServerAccess(formAccess, savedAccess)
           ? rpc.mcp.servers.update(update)
-          : rpc.mcp.servers.save({ ...update, access: draft.access }));
+          : rpc.mcp.servers.save({ ...update, access: formAccess }));
+        await writeSaved(queryClient, serversOptions.queryKey, (current) =>
+          current?.map((server) => (server.id === updated.id ? updated : server)),
+        );
         await refresh();
         resetForm();
         return;
       }
       const created = draft.organization
         ? await rpc.mcp.servers.createForOrganization(config)
-        : draft.access.allBots
+        : formAccess.allBots
           ? await rpc.mcp.servers.create(config)
-          : await rpc.mcp.servers.createForBots({ config, botIds: draft.access.botIds });
+          : await rpc.mcp.servers.createForBots({ config, botIds: formAccess.botIds });
       await refresh();
       resetForm();
       // A remote server is checked in the background; wait for that check so a server
@@ -330,11 +331,9 @@ export function McpServersOverlay({
   function accessOf(server: McpServer): AgentAccess {
     return {
       allBots: server.allBots ?? false,
-      botIds: bots
-        .filter((bot) =>
-          (botAssignments[bot.id] ?? []).some((entry) => entry.serverId === server.id),
-        )
-        .map((bot) => bot.id),
+      botIds: (assignmentsQuery.data ?? [])
+        .filter((row) => row.serverId === server.id)
+        .map((row) => row.botId),
     };
   }
 
@@ -586,7 +585,8 @@ export function McpServersOverlay({
             <McpServerForm
               draft={draft}
               setDraft={setDraft}
-              editing={editing}
+              editing={savedServer}
+              access={formAccess}
               canGoBack={servers.length > 0}
               saving={saving}
               stdioEnabled={stdioEnabled}

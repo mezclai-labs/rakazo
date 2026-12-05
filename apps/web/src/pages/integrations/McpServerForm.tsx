@@ -40,7 +40,8 @@ type EnvRow = { id: number; name: string; value: string; file: boolean };
 
 /** Everything the add or edit form holds until it is saved. */
 export type McpServerDraft = {
-  access: AgentAccess;
+  /** An explicit membership edit; otherwise use the latest saved assignment list. */
+  access: AgentAccess | null;
   /** Added for the whole organization instead of only the member. */
   organization: boolean;
   transport: McpTransport;
@@ -82,7 +83,7 @@ function envName(value: string): string {
 
 export function emptyMcpServerDraft(transport: McpTransport): McpServerDraft {
   return {
-    access: { allBots: true, botIds: [] },
+    access: null,
     organization: false,
     transport,
     name: "",
@@ -104,11 +105,7 @@ export function emptyMcpServerDraft(transport: McpTransport): McpServerDraft {
 }
 
 /** Stored values are never sent back to the client, so a blank one keeps what is stored. */
-export function mcpServerDraftFor(
-  server: McpServer,
-  access: AgentAccess,
-  showOAuthClient: boolean,
-): McpServerDraft {
+export function mcpServerDraftFor(server: McpServer, showOAuthClient: boolean): McpServerDraft {
   const draft = emptyMcpServerDraft(server.transport);
   const rows = [
     ...server.envKeys.map((name) => ({ ...emptyEnvRow(), name })),
@@ -116,7 +113,6 @@ export function mcpServerDraftFor(
   ];
   return {
     ...draft,
-    access,
     name: server.name,
     endpoint: server.endpoint ?? "",
     command: server.command ?? "",
@@ -200,6 +196,7 @@ export function McpServerForm({
   draft,
   setDraft,
   editing,
+  access,
   canGoBack,
   saving,
   stdioEnabled,
@@ -215,6 +212,7 @@ export function McpServerForm({
   setDraft: Dispatch<SetStateAction<McpServerDraft>>;
   /** The server being edited, or null while adding one. */
   editing: McpServer | null;
+  access: AgentAccess;
   canGoBack: boolean;
   saving: boolean;
   stdioEnabled: boolean;
@@ -572,8 +570,8 @@ export function McpServerForm({
         <div className="flex flex-wrap items-center gap-2">
           <AgentAccessControl
             bots={bots}
-            access={draft.access}
-            disabled={!assignmentsReady}
+            access={access}
+            disabled={!assignmentsReady || saving}
             withOneBot={editing !== null}
             onChange={(access) => update({ access })}
           />
@@ -585,6 +583,7 @@ export function McpServerForm({
               allBots={editing.allBots ?? false}
               disabled={!assignmentsReady || saving}
               serverName={editing.name}
+              serverRevision={editing.revision}
             />
           ) : null}
         </div>
@@ -594,6 +593,7 @@ export function McpServerForm({
         className="w-full"
         disabled={
           saving ||
+          (draft.access !== null && !assignmentsReady) ||
           (draft.transport === "stdio" && duplicateNames.size > 0) ||
           (editing !== null &&
             !mcpHeaderEditValid(editing.headerKeys, draft.headerName, draft.headerValue))

@@ -224,12 +224,16 @@ describe.skipIf(!enabled)("MCP server agents (PostgreSQL)", () => {
           await prisma.botMcpServer.findMany({ where: { serverId: server.id } }),
         ).toMatchObject([restricted]);
 
-        const chosen = await membership.agents({
+        // The Edit form saves config and chosen membership together.
+        const chosen = await membership.save({
           id: server.id,
-          allBots: false,
-          botIds: [botIds.chief],
+          config,
+          access: { allBots: false, botIds: [botIds.chief] },
         });
-        expect(chosen.assignments).toMatchObject([restricted]);
+        expect(chosen.allBots).toBe(false);
+        expect(
+          (await rpc.assignments.all()).filter((row) => row.serverId === server.id),
+        ).toMatchObject([restricted]);
         expect(await discover(botIds.chief)).toEqual(["read.Notes"]);
         expect(await discover(botIds.writer)).toEqual([]);
       } finally {
