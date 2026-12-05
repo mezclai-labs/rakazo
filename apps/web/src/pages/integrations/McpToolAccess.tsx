@@ -41,7 +41,9 @@ export function McpToolAccess({
   const { t } = useLingui();
   const [open, setOpen] = useState(false);
   const [botId, setBotId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<(ToolPolicy & { id: string }) | null>(null);
+  const [draft, setDraft] = useState<(ToolPolicy & { id: string; serverRevision: number }) | null>(
+    null,
+  );
   const fieldId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const queries = useSpaceQueries();
@@ -51,7 +53,8 @@ export function McpToolAccess({
     : bots.filter((bot) => assignments.some((row) => row.botId === bot.id));
   const bot = eligible.find((entry) => entry.id === botId);
   const assignment = assignments.find((row) => row.botId === bot?.id);
-  const activeDraft = draft?.id === assignment?.id ? draft : null;
+  const activeDraft =
+    draft && draft.id === assignment?.id && draft.serverRevision === serverRevision ? draft : null;
   const policy = activeDraft ?? assignment;
   const read = queries.mcp.assignments.toolNames.queryOptions({
     input: open && assignment ? { id: assignment.id } : skipToken,
@@ -86,7 +89,7 @@ export function McpToolAccess({
   function edit(allowAllTools: boolean, allowedTools: string[]) {
     if (!assignment || !catalogReady) return;
     save.reset();
-    setDraft({ id: assignment.id, allowAllTools, allowedTools });
+    setDraft({ id: assignment.id, serverRevision, allowAllTools, allowedTools });
   }
 
   return (
@@ -213,7 +216,7 @@ export function McpToolAccess({
                   })}
                 </div>
               ) : null}
-              {save.error ? (
+              {activeDraft && save.error ? (
                 <ErrorNotice error={errorDetails(save.error, t`Could not save tool access`)} />
               ) : null}
               {activeDraft ? (
@@ -225,7 +228,8 @@ export function McpToolAccess({
                     disabled={controlsDisabled || !catalogReady}
                     onClick={() =>
                       save.run({
-                        ...activeDraft,
+                        id: activeDraft.id,
+                        allowAllTools: activeDraft.allowAllTools,
                         allowedTools: activeDraft.allowAllTools ? [] : activeDraft.allowedTools,
                       })
                     }
