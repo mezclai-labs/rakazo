@@ -4,7 +4,7 @@ import type { BotMcpServer, McpServer } from "@rakazo/contracts";
 import { MCP_OAUTH_CLIENT_REQUIRED } from "@rakazo/contracts";
 import { deferred } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactElement, ReactNode } from "react";
+import type { ReactElement, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -78,8 +78,29 @@ vi.mock("@rakazo/ui-web", async () => {
   return Object.fromEntries([
     [
       "Dialog",
-      ({ children, open }: { children: ReactNode; open?: boolean }) =>
-        open === false ? null : createElement("div", { role: "dialog" }, children),
+      ({
+        children,
+        open,
+        onOpenChange,
+      }: {
+        children: ReactNode;
+        open?: boolean;
+        onOpenChange?: (open: boolean) => void;
+      }) =>
+        open === false
+          ? null
+          : createElement(
+              "div",
+              {
+                role: "dialog",
+                onKeyDown: (event: ReactKeyboardEvent) => {
+                  if (event.key !== "Escape") return;
+                  event.stopPropagation();
+                  onOpenChange?.(false);
+                },
+              },
+              children,
+            ),
     ],
     ["BotAvatar", () => null],
     ...[
@@ -1232,10 +1253,15 @@ async function toolEditorFixtures(
   access.setToolAccess.mockImplementation(async (input) => ({ ...assignment, ...input }));
   const host = document.createElement("div");
   const root = createRoot(host);
-  const button = (label: string) => {
-    const dialog = host.querySelector("[role=dialog] [role=dialog]") ?? host;
-    return Array.from(dialog.querySelectorAll("button")).find((item) => item.textContent === label);
-  };
+  const toolDialog = () => host.querySelector("[role=dialog] [role=dialog]");
+  const button = (label: string) =>
+    Array.from((toolDialog() ?? host).querySelectorAll("button")).find(
+      (item) => item.textContent === label,
+    );
+  const closeToolAccess = () =>
+    act(async () => {
+      toolDialog()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
   const click = async (label: string) => {
     await vi.waitFor(() => expect(button(label)?.disabled).toBe(false));
     await act(async () => button(label)!.click());
@@ -1257,6 +1283,7 @@ async function toolEditorFixtures(
     host,
     button,
     click,
+    closeToolAccess,
     toggle,
     unmount: () => act(async () => root.unmount()),
   };
@@ -1281,6 +1308,10 @@ it("shows inherited access as read-only and retries without dropping missing nam
     ]);
     await vi.waitFor(() => expect(ui.host.textContent).toContain("Not currently listed"));
     await ui.toggle("resume");
+    await ui.closeToolAccess();
+    access.toolNames.mockRejectedValueOnce(new Error("Fixture refresh failed"));
+    await ui.click("Tool access");
+    await ui.click("Retry");
     await ui.click("Save tool access");
     await vi.waitFor(() => expect(ui.host.querySelector("[role=alert]")).not.toBeNull());
     await ui.click("Save tool access");
@@ -1369,7 +1400,7 @@ it("seeds selected tools only from fresh discovery after an endpoint edit", asyn
     await ui.click("Selected tools only");
     expect(ui.host.textContent).toContain("previous-tool");
     await ui.click("Cancel");
-    // The mock dialog renders inline, so resuming the underlying form here stands in for closing it.
+    await ui.closeToolAccess();
     const input = ui.host.querySelector<HTMLInputElement>("#mcp-endpoint")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
@@ -1408,6 +1439,62 @@ it("seeds selected tools only from fresh discovery after an endpoint edit", asyn
     await ui.click("Save tool access");
     expect(access.setToolAccess.mock.calls).toEqual([
       [{ id: ui.assignment.id, allowAllTools: false, allowedTools: ["current-tool", "resume"] }],
+    ]);
+  } finally {
+    await ui.unmount();
+  }
+});
+
+it("drops an unsaved tool list from the previous revision when a saved endpoint fails to refresh", async () => {
+  const ui = await toolEditorFixtures(["saved-missing"]);
+  const endpoint = "https://updated.example.test/mcp";
+  const updated = { ...ui.savedServer, endpoint, revision: 2 };
+  mocks.update.mockReset().mockResolvedValue(updated);
+  const refresh = new Error("Fixture list refresh failed");
+  access.toolNames.mockResolvedValueOnce(["previous-tool"]).mockResolvedValue(["current-tool"]);
+  try {
+    await ui.click("Tool access");
+    await ui.click("Editor");
+    await vi.waitFor(() => expect(ui.host.textContent).toContain("previous-tool"));
+    await ui.toggle("previous-tool");
+    await ui.toggle("saved-missing");
+    expect(ui.button("Save tool access")?.disabled).toBe(false);
+    await ui.closeToolAccess();
+
+    const input = ui.host.querySelector<HTMLInputElement>("#mcp-endpoint")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        input,
+        endpoint,
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    mocks.list.mockRejectedValueOnce(refresh);
+    await ui.click("Save");
+    await vi.waitFor(() => expect(ui.host.textContent).toContain(refresh.message));
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({ config: expect.objectContaining({ endpoint }) }),
+    );
+    expect(ui.host.querySelector("#mcp-endpoint")).toBe(input);
+
+    await ui.click("Tool access");
+    await vi.waitFor(() => expect(ui.host.textContent).toContain("current-tool"));
+    expect(ui.button("Save tool access")).toBeUndefined();
+    expect(ui.host.textContent).not.toContain("previous-tool");
+    expect(ui.host.textContent).toContain("saved-missing");
+    expect(ui.host.textContent).toContain("Not currently listed");
+    expect(access.setToolAccess).not.toHaveBeenCalled();
+
+    await ui.toggle("current-tool");
+    await ui.click("Save tool access");
+    expect(access.setToolAccess.mock.calls).toEqual([
+      [
+        {
+          id: ui.assignment.id,
+          allowAllTools: false,
+          allowedTools: ["saved-missing", "current-tool"],
+        },
+      ],
     ]);
   } finally {
     await ui.unmount();
