@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { Bot, McpServer, McpTransport } from "@rakazo/contracts";
+import type { Bot, BotMcpServer, McpServer, McpTransport } from "@rakazo/contracts";
 import {
   deriveMcpSlug,
   mcpHeaderEditValid,
@@ -34,6 +34,7 @@ import {
   McpRedirectUriField,
 } from "../../components/integrations/McpOAuthClientSetup";
 import { mcpOAuthRedirectUri } from "../../lib/integrations/mcp-connect";
+import { McpToolAccess } from "./McpToolAccess";
 
 type EnvRow = { id: number; name: string; value: string; file: boolean };
 
@@ -204,6 +205,7 @@ export function McpServerForm({
   stdioEnabled,
   bots,
   assignmentsReady,
+  assignments,
   organizationName,
   oauthClientIdInput,
   onBack,
@@ -218,6 +220,7 @@ export function McpServerForm({
   stdioEnabled: boolean;
   bots: Bot[];
   assignmentsReady: boolean;
+  assignments: BotMcpServer[];
   /** The organization a new server can be added for, when the member may do so. */
   organizationName: string | null;
   oauthClientIdInput: RefObject<HTMLInputElement | null>;
@@ -566,12 +569,25 @@ export function McpServerForm({
         </Disclosure>
       </FieldGroup>
       {draft.organization || editing?.organization ? null : (
-        <AgentAccessControl
-          bots={bots}
-          access={draft.access}
-          disabled={!assignmentsReady}
-          onChange={(access) => update({ access })}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <AgentAccessControl
+            bots={bots}
+            access={draft.access}
+            disabled={!assignmentsReady}
+            withOneBot={editing !== null}
+            onChange={(access) => update({ access })}
+          />
+          {editing ? (
+            <McpToolAccess
+              key={editing.id}
+              bots={bots}
+              assignments={assignments}
+              allBots={editing.allBots ?? false}
+              disabled={!assignmentsReady || saving}
+              serverName={editing.name}
+            />
+          ) : null}
+        </div>
       )}
       <Button
         type="button"

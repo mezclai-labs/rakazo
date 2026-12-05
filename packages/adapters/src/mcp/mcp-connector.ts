@@ -96,9 +96,10 @@ import { McpSession, mcpStdioRefusal } from "./mcp-transport.js";
 import type { RemoteTransportDependencies } from "./remote-mcp.js";
 import { ConnectorRedirectError, isMcpSessionGoneError } from "./remote-mcp.js";
 
-/** A probe's health plus, when the server answered, the tools it listed under their approval names. */
+/** A probe's health plus the runtime names and separate approval catalog when it answered. */
 export type McpServerProbe = McpServerHealthUpdate & {
   tools?: ReturnType<typeof mcpPermissionTools>;
+  toolNames?: string[];
 };
 
 type SessionEntry = {
@@ -953,6 +954,7 @@ export class McpConnector implements ConnectorProvider {
         message: null,
         toolCount: tools.length,
         tools: mcpPermissionTools(server, tools, peer),
+        toolNames: tools.map((tool) => tool.name),
       };
     } catch (error) {
       // Like discovery: a shared session that cannot list its tools is dropped.

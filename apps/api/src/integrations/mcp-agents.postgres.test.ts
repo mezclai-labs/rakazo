@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createRouterClient } from "@orpc/server";
-import { EncryptedSecretStore, withSecretPersistence } from "@rakazo/adapters";
+import { EncryptedSecretStore, McpConnector, withSecretPersistence } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { createDb, runAsSystem, runAsTenant } from "@rakazo/db";
@@ -20,12 +20,14 @@ describe.skipIf(!enabled)("MCP server agents (PostgreSQL)", () => {
   const botIds = { chief: `mcp-agents-chief-${suffix}`, writer: `mcp-agents-writer-${suffix}` };
   const teammateId = `mcp-agents-teammate-${suffix}`;
   const teammateBotId = `mcp-agents-teammate-bot-${suffix}`;
+  const otherSpaceId = `mcp-agents-other-space-${suffix}`;
   const otherSpaceBotId = `mcp-agents-other-space-bot-${suffix}`;
-  const client = () =>
+  const client = (caller = actor, mcp?: McpConnector) =>
     createRouterClient(
       createRouter({
         prisma,
         secrets,
+        mcp,
         remoteConnectors: {
           resolveHostname: async () => [{ address: "203.0.113.10", family: 4 }],
         },
@@ -33,7 +35,7 @@ describe.skipIf(!enabled)("MCP server agents (PostgreSQL)", () => {
         env: { webOrigin: "http://localhost:5173", defaultProvider: "fake", defaultModel: "fake" },
         dataDir: "/tmp/mcp-agents-db-test",
       } as unknown as RouterDeps),
-      { context: { actor } },
+      { context: { actor: caller } },
     );
   const asActor = (fn: () => Promise<void>) => () => runAsTenant(actor, fn);
 
@@ -71,7 +73,6 @@ describe.skipIf(!enabled)("MCP server agents (PostgreSQL)", () => {
       await prisma.bot.create({
         data: { id: teammateBotId, spaceId, userId: teammateId, name: "shared", color: "green" },
       });
-      const otherSpaceId = `mcp-agents-other-space-${suffix}`;
       await prisma.space.create({
         data: { id: otherSpaceId, organizationId, name: "Other", createdByUserId: userId },
       });
@@ -131,6 +132,178 @@ describe.skipIf(!enabled)("MCP server agents (PostgreSQL)", () => {
       const shared = await client().mcp.servers.agents({ id: created.id, allBots: true });
       expect(shared.server.allBots).toBe(true);
       expect(shared.assignments.map((row) => row.botId)).toEqual([botIds.chief]);
+    }),
+  );
+
+  it(
+    "keeps one bot restricted through Chosen → All → Chosen and grants inherited bots future tools",
+    asActor(async () => {
+      const config = {
+        transport: "streamable_http" as const,
+        slug: "tool-access",
+        name: "Tool access fixture",
+        endpoint: "https://tools.example.test/mcp",
+        headers: {},
+        enabled: true,
+      };
+      const membership = client().mcp.servers;
+      const server = await membership.createForBots({ config, botIds: [botIds.chief] });
+      const [assignment] = (await client().mcp.assignments.list({ botId: botIds.chief })).filter(
+        (row) => row.serverId === server.id,
+      );
+      if (!assignment) throw new Error("Missing fixture assignment");
+      let fixtureTools = [
+        { name: "read.Notes", inputSchema: { type: "object" } },
+        { name: "resume", inputSchema: { type: "object" } },
+        { name: "call", inputSchema: { type: "object", properties: { calls: { type: "array" } } } },
+      ];
+      const mcp = new McpConnector(prisma, secrets, {
+        network: {
+          resolveHostname: async () => [{ address: "203.0.113.10", family: 4 }],
+          fetch: async (input, init) => {
+            const request = new Request(input, init);
+            const { method, id } = (await request.json()) as { method: string; id?: number };
+            const result =
+              method === "initialize"
+                ? {
+                    protocolVersion: "2025-11-25",
+                    capabilities: { tools: {} },
+                    serverInfo: { name: "executor", version: "1" },
+                  }
+                : method === "tools/list"
+                  ? { tools: fixtureTools, ttlMs: 0 }
+                  : null;
+            return result
+              ? Response.json({ jsonrpc: "2.0", id, result })
+              : new Response(null, { status: 202 });
+          },
+        },
+      });
+      const rpc = client(actor, mcp).mcp;
+      const discover = async (botId: string) =>
+        (
+          await mcp.discoverTools({
+            botId,
+            spaceId: actor.spaceId,
+            userId: actor.userId,
+            operationId: "fixture",
+            traceId: "fixture",
+            signal: new AbortController().signal,
+          })
+        ).flatMap(({ route }) => (route?.resourceId === server.id ? [route.toolName] : []));
+      const restricted = {
+        id: assignment.id,
+        allowAllTools: false,
+        allowedTools: ["read.Notes", "old-tool"],
+      };
+      try {
+        expect(await rpc.assignments.toolNames({ id: assignment.id })).toEqual([
+          "read.Notes",
+          "resume",
+          "call",
+        ]);
+        expect(await rpc.servers.tools({ id: server.id })).toMatchObject([
+          { name: "read.Notes", approvalKey: "mcp__tool-access__read.Notes" },
+        ]);
+        await rpc.assignments.setToolAccess(restricted);
+        expect(await discover(botIds.chief)).toEqual(["read.Notes"]);
+        expect(await discover(botIds.writer)).toEqual([]);
+
+        const all = await membership.agents({ id: server.id, allBots: true });
+        expect(all.assignments).toMatchObject([restricted]);
+        const noTools = { ...restricted, allowedTools: [] };
+        expect(await rpc.assignments.setToolAccess(noTools)).toMatchObject(noTools);
+        expect(await discover(botIds.chief)).toEqual([]);
+        await rpc.assignments.setToolAccess(restricted);
+        fixtureTools = [...fixtureTools, { name: "future-tool", inputSchema: { type: "object" } }];
+        expect(await discover(botIds.chief)).toEqual(["read.Notes"]);
+        expect(await discover(botIds.writer)).toEqual(
+          expect.arrayContaining(["read.Notes", "resume", "call", "future-tool"]),
+        );
+        expect(
+          await prisma.botMcpServer.findMany({ where: { serverId: server.id } }),
+        ).toMatchObject([restricted]);
+
+        const chosen = await membership.agents({
+          id: server.id,
+          allBots: false,
+          botIds: [botIds.chief],
+        });
+        expect(chosen.assignments).toMatchObject([restricted]);
+        expect(await discover(botIds.chief)).toEqual(["read.Notes"]);
+        expect(await discover(botIds.writer)).toEqual([]);
+      } finally {
+        await mcp.close();
+      }
+    }),
+  );
+
+  it(
+    "updates only the caller's existing assignment in this Space, without changing sibling policies or server state",
+    asActor(async () => {
+      const createFor = (slug: string, botIds: string[]) =>
+        client().mcp.servers.createForBots({
+          config: {
+            transport: "streamable_http",
+            slug,
+            name: slug,
+            endpoint: "https://tools.example.test/mcp",
+            headers: {},
+            enabled: false,
+          },
+          botIds,
+        });
+      const target = await createFor("target-policy", [botIds.chief, botIds.writer]);
+      const sibling = await createFor("sibling-policy", [botIds.chief]);
+      const assigned = () =>
+        prisma.botMcpServer.findMany({
+          where: { serverId: { in: [target.id, sibling.id] } },
+          orderBy: { id: "asc" },
+        });
+      const rows = await assigned();
+      const row = rows.find(
+        (entry) => entry.serverId === target.id && entry.botId === botIds.chief,
+      );
+      if (!row) throw new Error("Missing fixture assignment");
+      const policy = {
+        id: row.id,
+        allowAllTools: false,
+        allowedTools: ["Exact.Name", "removed-tool"],
+      };
+      for (const caller of [
+        { ...actor, userId: teammateId },
+        { ...actor, spaceId: otherSpaceId },
+      ]) {
+        await runAsTenant(caller, async () => {
+          const { assignments } = client(caller).mcp;
+          await expect(assignments.toolNames({ id: row.id })).rejects.toMatchObject({
+            code: "NOT_FOUND",
+          });
+          await expect(assignments.setToolAccess(policy)).rejects.toMatchObject({
+            code: "NOT_FOUND",
+          });
+        });
+      }
+      await expect(
+        client().mcp.assignments.setToolAccess({ ...policy, id: "missing-assignment" }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      const before = await prisma.mcpServer.findUnique({ where: { id: target.id } });
+      expect(await assigned()).toEqual(rows);
+      const saved = await client().mcp.assignments.setToolAccess(policy);
+      expect(saved).toMatchObject(policy);
+      expect(await assigned()).toEqual(
+        rows.map((entry) =>
+          entry.id === row.id
+            ? {
+                ...entry,
+                allowAllTools: policy.allowAllTools,
+                allowedTools: policy.allowedTools,
+                updatedAt: new Date(saved.updatedAt),
+              }
+            : entry,
+        ),
+      );
+      expect(await prisma.mcpServer.findUnique({ where: { id: target.id } })).toEqual(before);
     }),
   );
 

@@ -592,6 +592,9 @@ export function McpServersOverlay({
               stdioEnabled={stdioEnabled}
               bots={bots}
               assignmentsReady={assignmentsReady}
+              assignments={(assignmentsQuery.data ?? []).filter(
+                (row) => row.serverId === editing?.id,
+              )}
               organizationName={organizationName}
               oauthClientIdInput={oauthClientIdInput}
               onBack={resetForm}

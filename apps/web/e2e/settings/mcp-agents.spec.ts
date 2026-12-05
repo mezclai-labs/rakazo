@@ -253,3 +253,74 @@ test("sets a server tool's approval before any bot uses it", async ({ page }, te
   await toolView.getByRole("button", { name: "Back", exact: true }).click();
   await expect(toolEntry).toBeFocused();
 });
+
+test("edits one saved tool policy while the server is shared with all bots", async ({
+  page,
+}, testInfo) => {
+  await signup(page, `mcp-tool-access-${Date.now()}@rakazo.test`, "password12", "MCP tool access");
+  await completeOnboarding(page);
+  const writer = await rpc<{ id: string }>(page, "bots/create", {
+    name: "Writer",
+    computerMode: "team",
+  });
+  let assignment = {
+    id: "writer-policy",
+    botId: writer.id,
+    serverId: server.id,
+    allowAllTools: false,
+    allowedTools: ["search_analytics", "old-tool"],
+    createdAt: server.createdAt,
+    updatedAt: server.updatedAt,
+  };
+  await page.route("**/rpc/mcp/servers/list", (route) =>
+    route.fulfill({ json: { json: [server] } }),
+  );
+  await page.route("**/rpc/mcp/assignments/all", (route) =>
+    route.fulfill({ json: { json: [assignment] } }),
+  );
+  await page.route("**/rpc/mcp/assignments/toolNames", (route) =>
+    route.fulfill({ json: { json: ["search_analytics", "resume"] } }),
+  );
+  const writes: unknown[] = [];
+  await page.route("**/rpc/mcp/assignments/setToolAccess", (route) => {
+    const { json } = route.request().postDataJSON() as {
+      json: Pick<typeof assignment, "id" | "allowAllTools" | "allowedTools">;
+    };
+    writes.push(json);
+    assignment = { ...assignment, ...json };
+    return route.fulfill({ json: { json: assignment } });
+  });
+
+  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await openIntegrationsAdd(page, "Manage MCP servers");
+  await page.getByRole("button", { name: "Actions for Search Console" }).click();
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const trigger = page.getByRole("button", { name: "Tool access", exact: true });
+  await trigger.click();
+  const editor = page.getByRole("dialog", { name: "Tool access", exact: true });
+  const picker = editor.getByRole("combobox", { name: "Bot", exact: true });
+  await picker.click();
+  await page.getByRole("option", { name: "Chief", exact: true }).click();
+  await expect(
+    editor.getByText("All tools, including future tools (default, read-only here)."),
+  ).toBeVisible();
+  await picker.click();
+  await page.getByRole("option", { name: "Writer", exact: true }).click();
+  const resume = editor.getByRole("checkbox", { name: "resume", exact: true });
+  await resume.click();
+  await expect(resume).toBeChecked();
+  await captureScreenshot(page, testInfo, "mcp-tool-access");
+  await editor.getByRole("button", { name: "Save tool access", exact: true }).click();
+  await expect(editor.getByRole("button", { name: "Save tool access", exact: true })).toHaveCount(
+    0,
+  );
+  expect(writes).toEqual([
+    {
+      id: assignment.id,
+      allowAllTools: false,
+      allowedTools: ["search_analytics", "old-tool", "resume"],
+    },
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});

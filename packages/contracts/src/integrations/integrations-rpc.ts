@@ -216,6 +216,18 @@ export const integrationsRpc = {
     assignments: {
       list: oc.input(botId).output(z.array(BotMcpServerSchema)),
       all: oc.output(z.array(BotMcpServerSchema)),
+      /** All runtime tool names for an existing assignment, not approval keys. */
+      toolNames: oc.input(z.object({ id: Id })).output(z.array(z.string())),
+      /** Change only an existing assignment's policy, never its membership. */
+      setToolAccess: oc
+        .input(
+          z.object({
+            id: Id,
+            allowAllTools: z.boolean(),
+            allowedTools: BotMcpServerSchema.shape.allowedTools.max(500),
+          }),
+        )
+        .output(BotMcpServerSchema),
       approve: oc.input(McpCardDecisionInput).output(BotMcpServerSchema),
       dismiss: oc.input(McpCardDecisionInput).output(z.object({ ok: z.literal(true) })),
       replace: oc

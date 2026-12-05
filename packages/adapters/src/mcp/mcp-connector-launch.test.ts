@@ -666,6 +666,7 @@ describe("MCP connector managed stdio launch", () => {
           message: null,
           toolCount: 1,
           tools: [{ name: "hello", description: "hello", approvalKey: "mcp__mail__hello" }],
+          toolNames: ["hello"],
         });
         expect(close).toHaveBeenCalledTimes(1);
         expect((connector as unknown as { sessions: Map<string, unknown> }).sessions.size).toBe(0);
