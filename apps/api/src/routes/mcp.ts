@@ -17,6 +17,7 @@ import {
   assertNameFreeWhereAvailable,
   availableInSpace,
   IsolationError,
+  isRecordNotFound,
   isUniqueViolation,
   lockManagedOrganization,
   lockOwner,
@@ -65,6 +66,43 @@ export function mcpRoutes(ctx: RouterContext) {
     announceMcpServer,
     authed,
   } = ctx;
+  function toolAccessAssignment(actor: Actor, id: string): Prisma.BotMcpServerWhereUniqueInput {
+    return {
+      id,
+      userId: actor.userId,
+      spaceId: actor.spaceId,
+      bot: { spaceId: actor.spaceId, archivedAt: null },
+      server: availableInSpace(actor),
+    };
+  }
+
+  async function probeToolCatalog<K extends "tools" | "toolNames">(
+    server: Parameters<typeof probeMcpServer>[0],
+    actor: Actor,
+    catalog: K,
+  ) {
+    if (await mcpAwaitsOAuth(server, actor, await mcpOAuth.summaryFor(server, actor))) {
+      throw new ClientError("CONFLICT", MCP_OAUTH_PENDING_MESSAGE);
+    }
+    const probe = await probeMcpServer(server, actor, { recordHealth: false });
+    if (
+      server.organizationId &&
+      (await managedOrganizationId(deps.prisma, actor)) !== server.organizationId
+    ) {
+      throw new ClientError("NOT_FOUND", "Resource not found");
+    }
+    const tools = probe[catalog];
+    if (!tools) {
+      // The server failing to start or list is its own state, already in the message.
+      markExpectedFailure();
+      throw new ClientError(
+        "SERVICE_UNAVAILABLE",
+        probe.message ?? "Could not check this MCP server",
+      );
+    }
+    return tools;
+  }
+
   /** Gives the bot the server, closing any card that asked for it. */
   async function approveMcpAssignment(
     actor: Actor,
@@ -669,25 +707,7 @@ export function mcpRoutes(ctx: RouterContext) {
             },
           });
           if (!server) throw new ClientError("NOT_FOUND", "Resource not found");
-          if (await mcpAwaitsOAuth(server, actor, await mcpOAuth.summaryFor(server, actor))) {
-            throw new ClientError("CONFLICT", MCP_OAUTH_PENDING_MESSAGE);
-          }
-          const probe = await probeMcpServer(server, actor, { recordHealth: false });
-          if (
-            server.organizationId &&
-            (await managedOrganizationId(deps.prisma, actor)) !== server.organizationId
-          ) {
-            throw new ClientError("NOT_FOUND", "Resource not found");
-          }
-          if (!probe.tools) {
-            // The server failing to start or list is its own state, already in the message.
-            markExpectedFailure();
-            throw new ClientError(
-              "SERVICE_UNAVAILABLE",
-              probe.message ?? "Could not check this MCP server",
-            );
-          }
-          return probe.tools;
+          return probeToolCatalog(server, actor, "tools");
         }),
         agents: authed.mcp.servers.agents.handler(async ({ context, input }) => {
           const owner = { spaceId: context.actor.spaceId, userId: context.actor.userId };
@@ -774,6 +794,28 @@ export function mcpRoutes(ctx: RouterContext) {
             orderBy: { createdAt: "asc" },
           });
           return rows.map(mcpAssignmentDto);
+        }),
+        toolNames: authed.mcp.assignments.toolNames.handler(
+          async ({ context: { actor }, input }) => {
+            const assignment = await deps.prisma.botMcpServer.findUnique({
+              where: toolAccessAssignment(actor, input.id),
+              include: { server: true },
+            });
+            if (!assignment) throw new ClientError("NOT_FOUND", "Resource not found");
+            return probeToolCatalog(assignment.server, actor, "toolNames");
+          },
+        ),
+        setToolAccess: authed.mcp.assignments.setToolAccess.handler(async ({ context, input }) => {
+          try {
+            const row = await deps.prisma.botMcpServer.update({
+              where: toolAccessAssignment(context.actor, input.id),
+              data: { allowAllTools: input.allowAllTools, allowedTools: input.allowedTools },
+            });
+            return mcpAssignmentDto(row);
+          } catch (error) {
+            if (isRecordNotFound(error)) throw new ClientError("NOT_FOUND", "Resource not found");
+            throw error;
+          }
         }),
         approve: authed.mcp.assignments.approve.handler(({ context, input }) =>
           approveMcpAssignment(context.actor, input),

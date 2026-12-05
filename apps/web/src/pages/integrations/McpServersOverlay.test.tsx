@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { McpServer } from "@rakazo/contracts";
+import type { BotMcpServer, McpServer } from "@rakazo/contracts";
 import { MCP_OAUTH_CLIENT_REQUIRED } from "@rakazo/contracts";
 import { deferred } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -22,9 +22,14 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   agents: vi.fn(),
 }));
-const access = vi.hoisted(() => ({ all: vi.fn(), bots: vi.fn() }));
+const access = vi.hoisted(() => ({
+  all: vi.fn(),
+  bots: vi.fn(),
+  toolNames: vi.fn(),
+  setToolAccess: vi.fn(),
+}));
 const api = vi.hoisted(() => ({
-  mcp: { servers: mocks, assignments: { all: access.all }, oauth: { disconnect: vi.fn() } },
+  mcp: { servers: mocks, assignments: access, oauth: { disconnect: vi.fn() } },
   bots: { list: access.bots },
   me: vi.fn(),
 }));
@@ -75,6 +80,11 @@ vi.mock("@rakazo/ui-web", async () => {
   const { cloneElement, createElement } = await import("react");
   const container = ({ children }: { children: ReactNode }) => createElement("div", null, children);
   return Object.fromEntries([
+    [
+      "Dialog",
+      ({ children, open }: { children: ReactNode; open?: boolean }) =>
+        open === false ? null : createElement("div", { role: "dialog" }, children),
+    ],
     ["BotAvatar", () => null],
     ...[
       "AlertDialog",
@@ -84,7 +94,6 @@ vi.mock("@rakazo/ui-web", async () => {
       "AlertDialogHeader",
       "AlertDialogTitle",
       "AlertDialogCancel",
-      "Dialog",
       "DialogClose",
       "DialogContent",
       "DialogDescription",
@@ -96,7 +105,6 @@ vi.mock("@rakazo/ui-web", async () => {
       "Field",
       "FieldError",
       "FieldGroup",
-      "FieldLabel",
       "FieldTitle",
       "SectionHeading",
       "Spinner",
@@ -177,14 +185,21 @@ vi.mock("@rakazo/ui-web", async () => {
           "aria-label": label,
         }),
     ],
+    [
+      "FieldLabel",
+      ({ children, htmlFor }: { children: ReactNode; htmlFor?: string }) =>
+        createElement("label", { htmlFor }, children),
+    ],
     ["Textarea", () => null],
     [
       "OptionSelect",
       ({
         options,
+        disabled,
         onValueChange,
       }: {
         options: Array<{ value: string; label: string }>;
+        disabled?: boolean;
         onValueChange: (value: string) => void;
       }) =>
         createElement(
@@ -193,7 +208,7 @@ vi.mock("@rakazo/ui-web", async () => {
           options.map((option) =>
             createElement(
               "button",
-              { key: option.value, onClick: () => onValueChange(option.value) },
+              { key: option.value, disabled, onClick: () => onValueChange(option.value) },
               option.label,
             ),
           ),
@@ -225,6 +240,8 @@ let client: QueryClient;
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   access.all.mockReset().mockResolvedValue([]);
+  access.toolNames.mockReset();
+  access.setToolAccess.mockReset();
   mocks.agents.mockReset();
   access.bots.mockReset().mockResolvedValue([]);
   organizations.current = { organizations: [], activeOrganizationId: null };
@@ -1051,5 +1068,116 @@ it.each([
     expect(mocks.create).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+async function toolEditorFixtures(allowedTools: string[], allowAllTools = false) {
+  const chosen = { id: "chosen", name: "Editor" };
+  const inherited = { id: "inherited", name: "Reader" };
+  mocks.list.mockReset().mockResolvedValue([
+    {
+      ...oauthServer("Notes"),
+      allBots: true,
+      envKeys: [],
+      fileKeys: [],
+      headerKeys: [],
+    },
+  ]);
+  access.bots.mockResolvedValue([chosen, inherited]);
+  const assignment: BotMcpServer = {
+    id: "notes-editor",
+    botId: chosen.id,
+    serverId: "Notes",
+    allowedTools,
+    allowAllTools,
+    createdAt: "2026-10-30T00:00:00.000Z",
+    updatedAt: "2026-10-30T00:00:00.000Z",
+  };
+  access.all.mockResolvedValue([assignment]);
+  access.toolNames.mockResolvedValue(["read.Notes", "resume"]);
+  access.setToolAccess.mockImplementation(async (input) => ({ ...assignment, ...input }));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const click = async (label: string) => {
+    const button = await vi.waitFor(() => {
+      const dialog = host.querySelector("[role=dialog] [role=dialog]") ?? host;
+      const found = Array.from(dialog.querySelectorAll("button")).find(
+        (item) => item.textContent === label,
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+  };
+  const toggle = async (name: string) => {
+    const label = Array.from(host.querySelectorAll("label")).find((item) =>
+      item.textContent?.startsWith(name),
+    );
+    const checkbox = Array.from(host.querySelectorAll("button[aria-pressed]")).find(
+      (item) => item.id === label?.htmlFor,
+    );
+    expect(checkbox).toBeInstanceOf(HTMLButtonElement);
+    await act(async () => (checkbox as HTMLButtonElement).click());
+  };
+  await act(async () => root.render(overlay("Notes")));
+  return { assignment, host, click, toggle, unmount: () => act(async () => root.unmount()) };
+}
+
+it("shows inherited access as read-only and retries without dropping missing names or unsaved changes", async () => {
+  const ui = await toolEditorFixtures(["read.Notes", "old-tool"]);
+  access.toolNames.mockRejectedValueOnce(new Error("Fixture discovery failed"));
+  access.setToolAccess.mockRejectedValueOnce(new Error("Fixture save failed"));
+  try {
+    await ui.click("Tool access");
+    await ui.click("Reader");
+    expect(ui.host.textContent).toContain(
+      "All tools, including future tools (default, read-only here).",
+    );
+    expect(access.toolNames).not.toHaveBeenCalled();
+    await ui.click("Editor");
+    await ui.click("Retry");
+    expect(access.toolNames.mock.calls.map(([input]) => input)).toEqual([
+      { id: ui.assignment.id },
+      { id: ui.assignment.id },
+    ]);
+    await vi.waitFor(() => expect(ui.host.textContent).toContain("Not currently listed"));
+    await ui.toggle("resume");
+    await ui.click("Save tool access");
+    await vi.waitFor(() => expect(ui.host.querySelector("[role=alert]")).not.toBeNull());
+    await ui.click("Save tool access");
+    const policy = {
+      id: ui.assignment.id,
+      allowAllTools: false,
+      allowedTools: ["read.Notes", "old-tool", "resume"],
+    };
+    expect(access.setToolAccess.mock.calls).toEqual([[policy], [policy]]);
+    expect(mocks.agents).not.toHaveBeenCalled();
+  } finally {
+    await ui.unmount();
+  }
+});
+
+it("keeps all current tools, no tools, and all future tools as distinct choices", async () => {
+  const ui = await toolEditorFixtures([], true);
+  try {
+    await ui.click("Tool access");
+    await ui.click("Editor");
+    await ui.click("Selected tools only");
+    await ui.click("Save tool access");
+    await vi.waitFor(() => expect(ui.host.textContent).not.toContain("Save tool access"));
+    await ui.toggle("read.Notes");
+    await ui.toggle("resume");
+    await ui.click("Save tool access");
+    await vi.waitFor(() => expect(ui.host.textContent).not.toContain("Save tool access"));
+    await ui.click("All tools, including future tools");
+    await ui.click("Save tool access");
+    expect(access.setToolAccess.mock.calls).toEqual([
+      [{ id: ui.assignment.id, allowAllTools: false, allowedTools: ["read.Notes", "resume"] }],
+      [{ id: ui.assignment.id, allowAllTools: false, allowedTools: [] }],
+      [{ id: ui.assignment.id, allowAllTools: true, allowedTools: [] }],
+    ]);
+  } finally {
+    await ui.unmount();
   }
 });
