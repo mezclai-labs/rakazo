@@ -29,12 +29,14 @@ export function McpToolAccess({
   allBots,
   disabled,
   serverName,
+  serverRevision,
 }: {
   bots: Bot[];
   assignments: BotMcpServer[];
   allBots: boolean;
   disabled: boolean;
   serverName: string;
+  serverRevision: number;
 }) {
   const { t } = useLingui();
   const [open, setOpen] = useState(false);
@@ -51,12 +53,16 @@ export function McpToolAccess({
   const assignment = assignments.find((row) => row.botId === bot?.id);
   const activeDraft = draft?.id === assignment?.id ? draft : null;
   const policy = activeDraft ?? assignment;
+  const read = queries.mcp.assignments.toolNames.queryOptions({
+    input: open && assignment ? { id: assignment.id } : skipToken,
+  });
   const tools = useQuery({
-    ...queries.mcp.assignments.toolNames.queryOptions({
-      input: open && assignment ? { id: assignment.id } : skipToken,
-    }),
+    ...read,
+    queryKey: [...read.queryKey, serverRevision],
+    staleTime: 0,
     retry: false,
   });
+  const catalogReady = tools.isSuccess && tools.fetchStatus === "idle";
   const save = useSave({
     save: async (input: ToolPolicy & { id: string }, rpc) => {
       const saved = await rpc.mcp.assignments.setToolAccess(input);
@@ -78,7 +84,7 @@ export function McpToolAccess({
   const controlsDisabled = disabled || save.pending;
 
   function edit(allowAllTools: boolean, allowedTools: string[]) {
-    if (!assignment) return;
+    if (!assignment || !catalogReady) return;
     save.reset();
     setDraft({ id: assignment.id, allowAllTools, allowedTools });
   }
@@ -129,7 +135,7 @@ export function McpToolAccess({
               <Trans>All tools, including future tools (default, read-only here).</Trans>
             </p>
           ) : null}
-          {assignment && tools.isFetching && !tools.data ? (
+          {assignment && tools.isFetching ? (
             <p role="status" className="flex items-center gap-2 text-label text-muted-foreground">
               <Spinner /> <Trans>Loading tools…</Trans>
             </p>
@@ -160,7 +166,7 @@ export function McpToolAccess({
                     { value: "all", label: t`All tools, including future tools` },
                     { value: "selected", label: t`Selected tools only` },
                   ]}
-                  disabled={controlsDisabled || tools.isError}
+                  disabled={controlsDisabled || !catalogReady}
                   onValueChange={(mode) =>
                     edit(
                       mode === "all",
@@ -184,7 +190,7 @@ export function McpToolAccess({
                         <Checkbox
                           id={id}
                           checked={checked}
-                          disabled={controlsDisabled || tools.isError}
+                          disabled={controlsDisabled || !catalogReady}
                           onCheckedChange={(next) =>
                             edit(
                               false,
@@ -216,7 +222,7 @@ export function McpToolAccess({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={controlsDisabled || tools.isError || tools.isFetching}
+                    disabled={controlsDisabled || !catalogReady}
                     onClick={() =>
                       save.run({
                         ...activeDraft,
