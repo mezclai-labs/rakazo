@@ -767,6 +767,11 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ["mcp/servers/agents"],
       ["mcp/assignments/list"],
       ["mcp/assignments/all"],
+      ["mcp/assignments/toolNames", { id: "missing-assignment" }],
+      [
+        "mcp/assignments/setToolAccess",
+        { id: "missing-assignment", allowAllTools: false, allowedTools: [] },
+      ],
       ["mcp/assignments/approve"],
       ["mcp/assignments/dismiss"],
       ["mcp/assignments/replace"],

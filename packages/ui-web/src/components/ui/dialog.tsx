@@ -68,17 +68,19 @@ function DialogContent({
   children,
   showCloseButton = true,
   overlayClassName,
+  nestedBackdrop,
   size,
   ...props
 }: DialogPrimitive.Popup.Props &
   VariantProps<typeof dialogContentVariants> & {
     showCloseButton?: boolean;
     overlayClassName?: string;
+    nestedBackdrop?: boolean;
   }) {
   const labels = useKitLabels();
   return (
     <DialogPortal>
-      <DialogOverlay className={overlayClassName} />
+      <DialogOverlay className={overlayClassName} forceRender={nestedBackdrop} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(dialogContentVariants({ size }), className)}

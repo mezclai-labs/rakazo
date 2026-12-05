@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { Bot, McpServer, McpTransport } from "@rakazo/contracts";
+import type { Bot, BotMcpServer, McpServer, McpTransport } from "@rakazo/contracts";
 import {
   deriveMcpSlug,
   mcpHeaderEditValid,
@@ -29,12 +29,14 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { AgentAccess } from "../../components/integrations/agent-access";
 import { AgentAccessControl } from "../../components/integrations/agent-access";
 import { mcpOAuthRedirectUri } from "../../lib/integrations/mcp-connect";
+import { McpToolAccess } from "./McpToolAccess";
 
 type EnvRow = { id: number; name: string; value: string; file: boolean };
 
 /** Everything the add or edit form holds until it is saved. */
 export type McpServerDraft = {
-  access: AgentAccess;
+  /** An explicit membership edit; otherwise use the latest saved assignment list. */
+  access: AgentAccess | null;
   /** Added for the whole organization instead of only the member. */
   organization: boolean;
   transport: McpTransport;
@@ -76,7 +78,7 @@ function envName(value: string): string {
 
 export function emptyMcpServerDraft(transport: McpTransport): McpServerDraft {
   return {
-    access: { allBots: true, botIds: [] },
+    access: null,
     organization: false,
     transport,
     name: "",
@@ -98,11 +100,7 @@ export function emptyMcpServerDraft(transport: McpTransport): McpServerDraft {
 }
 
 /** Stored values are never sent back to the client, so a blank one keeps what is stored. */
-export function mcpServerDraftFor(
-  server: McpServer,
-  access: AgentAccess,
-  showOAuthClient: boolean,
-): McpServerDraft {
+export function mcpServerDraftFor(server: McpServer, showOAuthClient: boolean): McpServerDraft {
   const draft = emptyMcpServerDraft(server.transport);
   const rows = [
     ...server.envKeys.map((name) => ({ ...emptyEnvRow(), name })),
@@ -110,7 +108,6 @@ export function mcpServerDraftFor(
   ];
   return {
     ...draft,
-    access,
     name: server.name,
     endpoint: server.endpoint ?? "",
     command: server.command ?? "",
@@ -193,11 +190,13 @@ export function McpServerForm({
   draft,
   setDraft,
   editing,
+  access,
   canGoBack,
   saving,
   stdioEnabled,
   bots,
   assignmentsReady,
+  assignments,
   organizationName,
   oauthClientIdInput,
   onBack,
@@ -207,11 +206,13 @@ export function McpServerForm({
   setDraft: Dispatch<SetStateAction<McpServerDraft>>;
   /** The server being edited, or null while adding one. */
   editing: McpServer | null;
+  access: AgentAccess;
   canGoBack: boolean;
   saving: boolean;
   stdioEnabled: boolean;
   bots: Bot[];
   assignmentsReady: boolean;
+  assignments: BotMcpServer[];
   /** The organization a new server can be added for, when the member may do so. */
   organizationName: string | null;
   oauthClientIdInput: RefObject<HTMLInputElement | null>;
@@ -565,18 +566,33 @@ export function McpServerForm({
         </Disclosure>
       </FieldGroup>
       {draft.organization || editing?.organization ? null : (
-        <AgentAccessControl
-          bots={bots}
-          access={draft.access}
-          disabled={!assignmentsReady}
-          onChange={(access) => update({ access })}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <AgentAccessControl
+            bots={bots}
+            access={access}
+            disabled={!assignmentsReady || saving}
+            withOneBot={editing !== null}
+            onChange={(access) => update({ access })}
+          />
+          {editing ? (
+            <McpToolAccess
+              key={editing.id}
+              bots={bots}
+              assignments={assignments}
+              allBots={editing.allBots ?? false}
+              disabled={!assignmentsReady || saving}
+              serverName={editing.name}
+              serverRevision={editing.revision}
+            />
+          ) : null}
+        </div>
       )}
       <Button
         type="button"
         className="w-full"
         disabled={
           saving ||
+          (draft.access !== null && !assignmentsReady) ||
           (draft.transport === "stdio" && duplicateNames.size > 0) ||
           (editing !== null &&
             !mcpHeaderEditValid(editing.headerKeys, draft.headerName, draft.headerValue))
