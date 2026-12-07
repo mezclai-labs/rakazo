@@ -1267,14 +1267,17 @@ async function toolEditorFixtures(
     await act(async () => button(label)!.click());
   };
   const toggle = async (name: string) => {
-    const label = Array.from(host.querySelectorAll("label")).find((item) =>
-      item.textContent?.startsWith(name),
-    );
-    const checkbox = Array.from(host.querySelectorAll("button[aria-pressed]")).find(
-      (item) => item.id === label?.htmlFor,
-    );
-    expect(checkbox).toBeInstanceOf(HTMLButtonElement);
-    await act(async () => (checkbox as HTMLButtonElement).click());
+    const checkbox = await vi.waitFor(() => {
+      const label = Array.from(host.querySelectorAll("label")).find((item) =>
+        item.textContent?.startsWith(name),
+      );
+      const control = Array.from(
+        host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
+      ).find((item) => item.id === label?.htmlFor);
+      expect(control?.disabled).toBe(false);
+      return control!;
+    });
+    await act(async () => checkbox.click());
   };
   await act(async () => root.render(overlay("Notes")));
   return {

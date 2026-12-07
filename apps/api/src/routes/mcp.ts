@@ -36,7 +36,6 @@ import {
   serverSecretOwner,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
-import { markExpectedFailure } from "@rakazo/logging/hono";
 import {
   checkMcpSignInCard,
   queueMcpConnectedRun,
@@ -78,6 +77,7 @@ export function mcpRoutes(ctx: RouterContext) {
     mcpOAuthDefaults,
     mcpAwaitsOAuth,
     probeMcpServer,
+    probeToolCatalog,
     beginMcpProbe,
     removeMcpServerInTransaction,
     prepareMcpServer,
@@ -93,33 +93,6 @@ export function mcpRoutes(ctx: RouterContext) {
       bot: { spaceId: actor.spaceId, archivedAt: null },
       server: availableInSpace(actor),
     };
-  }
-
-  async function probeToolCatalog<K extends "tools" | "toolNames">(
-    server: Parameters<typeof probeMcpServer>[0],
-    actor: Actor,
-    catalog: K,
-  ) {
-    if (await mcpAwaitsOAuth(server, actor, await mcpOAuth.summaryFor(server, actor))) {
-      throw new ClientError("CONFLICT", MCP_OAUTH_PENDING_MESSAGE);
-    }
-    const probe = await probeMcpServer(server, actor, { recordHealth: false });
-    if (
-      server.organizationId &&
-      (await managedOrganizationId(deps.prisma, actor)) !== server.organizationId
-    ) {
-      throw new ClientError("NOT_FOUND", "Resource not found");
-    }
-    const tools = probe[catalog];
-    if (!tools) {
-      // The server failing to start or list is its own state, already in the message.
-      markExpectedFailure();
-      throw new ClientError(
-        "SERVICE_UNAVAILABLE",
-        probe.message ?? "Could not check this MCP server",
-      );
-    }
-    return tools;
   }
 
   async function approveMcpAssignment(

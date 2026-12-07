@@ -36,6 +36,7 @@ import {
   ToolNotAllowedError,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+import { markExpectedFailure } from "@rakazo/logging/hono";
 import { isAdmin } from "../auth/admins.js";
 import type { RouterDeps } from "../router.js";
 import { computerContext } from "../routes/shared.js";
@@ -381,6 +382,33 @@ export function createMcpServers(deps: RouterDeps, mcpOAuth: McpOAuthBroker) {
       return failed;
     }
   };
+  async function probeToolCatalog<K extends "tools" | "toolNames">(
+    server: McpServerRow,
+    actor: Actor,
+    catalog: K,
+  ) {
+    if (await mcpAwaitsOAuth(server, actor, await mcpOAuth.summaryFor(server, actor))) {
+      throw new ClientError("CONFLICT", MCP_OAUTH_PENDING_MESSAGE);
+    }
+    const probe = await probeMcpServer(server, actor, { recordHealth: false });
+    if (
+      server.organizationId &&
+      (await managedOrganizationId(deps.prisma, actor)) !== server.organizationId
+    ) {
+      throw new ClientError("NOT_FOUND", "Resource not found");
+    }
+    const tools = probe[catalog];
+    if (!tools) {
+      // The server failing to start or list is its own state, already in the message.
+      markExpectedFailure();
+      throw new ClientError(
+        "SERVICE_UNAVAILABLE",
+        probe.message ?? "Could not check this MCP server",
+      );
+    }
+    return tools;
+  }
+
   /**
    * Shows `installing` (stdio may have to download a package) and probes in the background.
    * Never throws; a probe problem must not fail the save.
@@ -506,6 +534,7 @@ export function createMcpServers(deps: RouterDeps, mcpOAuth: McpOAuthBroker) {
   return {
     mcpAwaitsOAuth,
     probeMcpServer,
+    probeToolCatalog,
     beginMcpProbe,
     removeMcpServerInTransaction,
     prepareMcpServer,

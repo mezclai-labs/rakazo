@@ -135,6 +135,7 @@ export function createRouterContext(deps: RouterDeps) {
   const {
     mcpAwaitsOAuth,
     probeMcpServer,
+    probeToolCatalog,
     beginMcpProbe,
     removeMcpServerInTransaction,
     prepareMcpServer,
@@ -686,6 +687,7 @@ export function createRouterContext(deps: RouterDeps) {
     mcpOAuthDefaults,
     mcpAwaitsOAuth,
     probeMcpServer,
+    probeToolCatalog,
     beginMcpProbe,
     removeMcpServerInTransaction,
     prepareMcpServer,
