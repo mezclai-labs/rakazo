@@ -82,7 +82,6 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("../../lib/layout/floating-header", () => ({
   useFloatingHeaderInset: () => 0,
-  useTopBarInset: () => 0,
 }));
 vi.mock("../../lib/native/native", () => ({
   native: { page: "page" },
@@ -140,6 +139,7 @@ function render(
     signals?: Array<{ unread: number; attention: number }>;
     viewport?: { update: () => void; subscribe: () => () => void; has: (key: string) => boolean };
     width?: number;
+    topInset?: number;
   } = {},
 ) {
   const root = createRoot(container);
@@ -153,6 +153,7 @@ function render(
         header={extra.header}
         empty={extra.empty}
         footer={<span data-footer />}
+        topInset={extra.topInset ?? 0}
         sideInsets={{ left: 8, right: 8 }}
         width={extra.width ?? 378}
         avatarViewport={
@@ -231,6 +232,7 @@ it.each([
     renderItem: ({ item }: { item: Item }) => <Row item={item} />,
     isNativeRow: (item: Item) => item.swipe,
     sideInsets: { left: 0, right: 0 },
+    topInset: 0,
     avatarViewport: { update: vi.fn(), subscribe: () => () => {}, has: () => false } as never,
     onRefresh: async () => undefined,
     signals: [],
@@ -259,7 +261,7 @@ it("shows the empty state only while there are no rows", () => {
   act(() => again.unmount());
 });
 
-it("dismisses the open swipe before jumping to an unread row", () => {
+it.each([0, 44])("clears a %s-point top inset and dismisses the swipe when jumping", (topInset) => {
   swift.scrolls = [];
   const read = { unread: 0, attention: 0 };
   const root = render(
@@ -270,11 +272,14 @@ it("dismisses the open swipe before jumping to an unread row", () => {
     ],
     {
       header: <span data-header />,
+      topInset,
       signals: [read, read, { unread: 1, attention: 0 }],
       // Only the first chat is on screen.
       viewport: { update: vi.fn(), subscribe: () => () => {}, has: (key) => key === "bot:1" },
     },
   );
+  const firstChild = container.querySelector('[data-ui="List"]')?.firstElementChild;
+  expect(firstChild?.firstElementChild?.matches('[data-ui="Rectangle"]')).toBe(topInset > 0);
   const below = swift.overlay?.pills.below;
   expect(below?.index).toBe(2);
   const close = vi.fn(() => {
@@ -283,8 +288,8 @@ it("dismisses the open swipe before jumping to an unread row", () => {
   swift.openSwipe!.current = { id: "swiped", close };
   act(() => swift.overlay?.onJump("below", below!));
   expect(close).toHaveBeenCalledOnce();
-  // The header row comes first in the list, so the third chat is its fourth row.
-  expect(swift.scrolls).toEqual([[1, 3]]);
+  // The activity header and any floating-bar spacer are rows before the chats.
+  expect(swift.scrolls).toEqual([[1, topInset > 0 ? 4 : 3]]);
   act(() => root.unmount());
 });
 
@@ -298,6 +303,7 @@ it("draws no rows until it knows a row's width, so none keeps a wrong first layo
         renderItem={({ item }) => <Row item={item} />}
         isNativeRow={(item) => item.swipe}
         sideInsets={{ left: 0, right: 0 }}
+        topInset={0}
         width={362}
         avatarViewport={{ update: vi.fn(), subscribe: () => () => {}, has: () => false } as never}
         onRefresh={async () => undefined}
@@ -337,6 +343,7 @@ it("keeps the same native list when the pills hide, as during a refresh", () => 
     renderItem: ({ item }: { item: Item }) => <Row item={item} />,
     isNativeRow: (item: Item) => item.swipe,
     sideInsets: { left: 0, right: 0 },
+    topInset: 0,
     width: 362,
     avatarViewport: { update: vi.fn(), subscribe: () => () => {}, has: () => false } as never,
     onRefresh: async () => undefined,

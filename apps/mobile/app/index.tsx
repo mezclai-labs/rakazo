@@ -107,7 +107,6 @@ import { useSnoozeClock } from "../lib/inbox/use-snooze-clock";
 import { useSpaceActivity } from "../lib/inbox/use-space-activity";
 import { readableGutters } from "../lib/layout/adaptive-layout";
 import { useContentBottomInset } from "../lib/layout/content-bottom-inset";
-import { useTopBarInset } from "../lib/layout/floating-header";
 import { useSplitView } from "../lib/layout/split-view";
 import { hapticImpact, hapticSelection } from "../lib/native/haptics";
 import { native, useThemedStyles } from "../lib/native/native";
@@ -473,7 +472,6 @@ function Home({ embedded, onSelectSpace, onShareSelect }: InboxPaneProps & { emb
   // The list beside a chat and the share picker have no navigation bar of their own.
   const nativeHeader = iosAtLeast(26) && !embedded && !onShareSelect;
   const showToolbar = nativeHeader && ready && hasSession;
-  const topBarInset = useTopBarInset();
   const listRef = useRef<FlatList<InboxItem>>(null);
   const jumpSignals = useSyncExternalStore(
     mobileLogoAvatarActivity.subscribe,
@@ -495,14 +493,6 @@ function Home({ embedded, onSelectSpace, onShareSelect }: InboxPaneProps & { emb
     }, [listData]),
   );
   const jumpKeys = useMemo(() => listData.map(inboxItemKey), [listData]);
-  const unreadJump = useUnreadJumpPills({
-    signals: jumpSignals,
-    keys: jumpKeys,
-    listRef,
-    // The Liquid Glass header floats over the list; the older header sits above it.
-    topInset: nativeHeader ? topBarInset : 0,
-    bottomInset: contentBottomInset,
-  });
   const router = useRouter();
   const pathname = usePathname();
   const openParams = useGlobalSearchParams<{ botId?: string; groupId?: string }>();
@@ -700,7 +690,7 @@ function Home({ embedded, onSelectSpace, onShareSelect }: InboxPaneProps & { emb
   }, [hasServerMenu, currentServer, servers, account, parked, hasOrganizationMenu, organizations]);
 
   const workspaceApps = useMemo(() => enabledWorkspaceApps(me?.labs), [me?.labs]);
-  useInboxHeader({
+  const topBarInset = useInboxHeader({
     nativeHeader,
     ready,
     hasSession,
@@ -709,6 +699,13 @@ function Home({ embedded, onSelectSpace, onShareSelect }: InboxPaneProps & { emb
     runCreateAction,
     headerTitle,
     workspaceApps,
+  });
+  const unreadJump = useUnreadJumpPills({
+    signals: jumpSignals,
+    keys: jumpKeys,
+    listRef,
+    topInset: topBarInset,
+    bottomInset: contentBottomInset,
   });
 
   const openBot = useCallback(
@@ -916,6 +913,7 @@ function Home({ embedded, onSelectSpace, onShareSelect }: InboxPaneProps & { emb
                   header={hasListHeader ? listHeader : null}
                   empty={listEmpty}
                   footer={listFooter}
+                  topInset={topBarInset}
                   sideInsets={inboxInsets}
                   width={inboxLayoutWidth}
                   avatarViewport={avatarViewport}

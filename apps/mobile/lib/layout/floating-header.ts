@@ -10,14 +10,13 @@ export function useFloatingHeaderInset() {
 }
 
 /**
- * The floating header's inset over the top of the content. Where the status bar runs down one
- * side (the iPhone Duo's outer display), iOS stacks the bar's items in that column and leaves the
- * top empty, so content starts at the top instead of below an empty bar.
+ * With a side status column, iOS moves the bar buttons to the side but leaves a custom title
+ * across the top. Only skip the header inset when there is no title to clear.
  */
-export function useTopBarInset() {
+export function useTopBarInset(hasTitle: boolean) {
   const height = useFloatingHeaderInset();
   const { top, left, right } = useSafeAreaInsets();
-  return height > 0 && sideStatusColumn({ top, left, right }) ? 0 : height;
+  return !hasTitle && sideStatusColumn({ top, left, right }) ? 0 : height;
 }
 
 /** No top inset and an inset on one side only: a landscape phone has both, a tablet a top one. */
