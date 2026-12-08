@@ -655,7 +655,7 @@ describe("MCP connector managed stdio launch", () => {
       }
     });
 
-    it("starts an isolated process, records the result, and stops it", async () => {
+    it("lists exact tool names from a temporary process, records the result, and stops it", async () => {
       await publishPackage(root);
       const close = vi.spyOn(McpSession.prototype, "close");
       const connector = connectorFor();

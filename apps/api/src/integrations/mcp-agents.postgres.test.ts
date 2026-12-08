@@ -137,7 +137,7 @@ describe.skipIf(!enabled)("MCP server agents (PostgreSQL)", () => {
   );
 
   it(
-    "keeps one bot restricted through Chosen → All → Chosen and grants inherited bots future tools",
+    "keeps a bot’s tool restrictions when sharing changes and gives bots without rules access to new tools",
     asActor(async () => {
       const config = {
         transport: "streamable_http" as const,
@@ -244,7 +244,7 @@ describe.skipIf(!enabled)("MCP server agents (PostgreSQL)", () => {
   );
 
   it(
-    "updates only the caller's existing assignment in this Space, without changing sibling policies or server state",
+    "rejects requests from another user or Space and saves only the selected bot’s rules",
     asActor(async () => {
       const createFor = (slug: string, botIds: string[]) =>
         client().mcp.servers.createForBots({
@@ -313,7 +313,7 @@ describe.skipIf(!enabled)("MCP server agents (PostgreSQL)", () => {
   );
 
   it(
-    "refuses blocked discovery before connecting and preserves saved rules across policy denial",
+    "blocks bot tool discovery before connecting and rejects saves without changing stored rules",
     asActor(async () => {
       const server = await client().mcp.servers.createForBots({
         config: {

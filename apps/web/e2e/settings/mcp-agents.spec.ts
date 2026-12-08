@@ -254,7 +254,7 @@ test("sets a server tool's approval before any bot uses it", async ({ page }, te
   await expect(toolEntry).toBeFocused();
 });
 
-test("edits one saved tool policy while the server is shared with all bots", async ({
+test("saves a tool choice for one bot and shows another bot’s read-only default on a server shared with all bots", async ({
   page,
 }, testInfo) => {
   await signup(page, `mcp-tool-access-${Date.now()}@rakazo.test`, "password12", "MCP tool access");

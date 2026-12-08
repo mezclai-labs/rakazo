@@ -1299,7 +1299,7 @@ async function toolEditorFixtures(
   };
 }
 
-it("shows inherited access as read-only and retries without dropping missing names or unsaved changes", async () => {
+it("shows the all-tools default as read-only and keeps unlisted tools and unsaved edits after retries", async () => {
   const ui = await toolEditorFixtures(["read.Notes", "old-tool"]);
   access.toolNames.mockRejectedValueOnce(new Error("Fixture discovery failed"));
   access.setToolAccess.mockRejectedValueOnce(new Error("Fixture save failed"));
@@ -1337,7 +1337,7 @@ it("shows inherited access as read-only and retries without dropping missing nam
   }
 });
 
-it("keeps all current tools, no tools, and all future tools as distinct choices", async () => {
+it("saves selecting every listed tool, selecting none, and allowing future tools as distinct rules", async () => {
   const ui = await toolEditorFixtures([], true);
   try {
     await ui.click("Tool access");
@@ -1361,7 +1361,7 @@ it("keeps all current tools, no tools, and all future tools as distinct choices"
   }
 });
 
-it("restores remembered bot access when the Edit form opens before assignments arrive", async () => {
+it("waits for saved bot assignments before switching from All bots to Chosen bots", async () => {
   const assignments = deferred<void>();
   const ui = await toolEditorFixtures(["read.Notes"], false, assignments.promise);
   const option = (label: string) =>
@@ -1389,7 +1389,7 @@ it("restores remembered bot access when the Edit form opens before assignments a
   }
 });
 
-it("seeds selected tools only from fresh discovery after an endpoint edit", async () => {
+it("waits for the current tool list before letting the user choose tools after a server URL change", async () => {
   const ui = await toolEditorFixtures([], true);
   const endpoint = "https://updated.example.test/mcp";
   const updated = { ...ui.savedServer, endpoint, revision: 2 };
@@ -1455,7 +1455,7 @@ it("seeds selected tools only from fresh discovery after an endpoint edit", asyn
   }
 });
 
-it("drops an unsaved tool list from the previous revision when a saved endpoint fails to refresh", async () => {
+it("keeps saved rules but drops unsaved tool edits after saving a new server URL, even if the server list fails to reload", async () => {
   const ui = await toolEditorFixtures(["saved-missing"]);
   const endpoint = "https://updated.example.test/mcp";
   const updated = { ...ui.savedServer, endpoint, revision: 2 };
@@ -1511,7 +1511,7 @@ it("drops an unsaved tool list from the previous revision when a saved endpoint 
   }
 });
 
-it("hides tool rules without discovery while blocked and restores the saved rules on unblock", async () => {
+it("skips loading tools and hides rules while Space policy blocks the server, then restores saved rules", async () => {
   const ui = await toolEditorFixtures(["saved-missing"]);
   const block: SpacePolicyView = { ...NO_SPACE_POLICY, allowedTools: [], canEdit: true };
   const allow: SpacePolicyView = { ...block, allowedTools: ["mcp:Notes"] };
@@ -1554,7 +1554,7 @@ it("hides tool rules without discovery while blocked and restores the saved rule
   }
 });
 
-it("restores saved rules on unblock without waiting for an older discovery denial", async () => {
+it("reloads tools as soon as Space policy allows the server and keeps rules editable after an older denial arrives", async () => {
   const ui = await toolEditorFixtures(["saved-missing"]);
   const oldDiscovery = deferred<string[]>();
   access.toolNames.mockReturnValueOnce(oldDiscovery.promise);
@@ -1597,7 +1597,7 @@ it("restores saved rules on unblock without waiting for an older discovery denia
 });
 
 it.each(["discovery", "save"] as const)(
-  "hides cached rules after a policy denial from %s even before the policy read updates",
+  "hides the tool list, saved rules, and Save button when %s reports a Space policy block",
   async (operation) => {
     const ui = await toolEditorFixtures(["saved-missing"]);
     const denial = Object.assign(new Error("fixture policy denial"), {
