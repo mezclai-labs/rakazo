@@ -3,6 +3,7 @@
 import { i18n } from "@lingui/core";
 import { ORPCError } from "@orpc/client";
 import type { Bot, BotAvatarSet } from "@rakazo/contracts";
+import { BUILTIN_TOOL_NAMES } from "@rakazo/contracts";
 import { flush } from "@rakazo/core/test-async";
 import type * as UiWeb from "@rakazo/ui-web";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -81,6 +82,9 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => {
     AlertDialogFooter: original.AlertDialogFooter,
     AlertDialogHeader: original.AlertDialogHeader,
     AlertDialogTitle: original.AlertDialogTitle,
+    Collapsible: original.Collapsible,
+    CollapsibleContent: original.CollapsibleContent,
+    CollapsibleTrigger: original.CollapsibleTrigger,
     Switch: ({
       onCheckedChange,
       checked,
@@ -344,7 +348,6 @@ it("shows the profile and folds the settings away", async () => {
   expect(settingsButton().getAttribute("aria-expanded")).toBe("true");
   expect(settings.hidden).toBe(false);
   expect(settings.querySelector('textarea[id$="-instructions"]')).not.toBeNull();
-  expect(settings.querySelector('[data-testid="bot-settings-tools"]')).toBeNull();
   const card = settings.firstElementChild!;
   expect(
     [...card.querySelectorAll('label, button[id$="-model"]')].map(
@@ -374,6 +377,16 @@ it.each([
   );
   await act(async () => clear?.click());
   expect(rpc.bots.clearBrowserEgress).toHaveBeenCalledWith({ botId: bot().id });
+});
+
+it("lists every built-in tool switched on in Settings for a bot with no tool turned off", async () => {
+  await render("Billing", { disabledBuiltinTools: [] });
+  await openSettings();
+  const tools = container.querySelector('[data-testid="bot-settings-tools"]')!;
+  const switches = [...tools.querySelectorAll('[role="switch"]')];
+  expect(switches).toHaveLength(BUILTIN_TOOL_NAMES.length);
+  expect(switches.every((toggle) => toggle.getAttribute("aria-checked") === "true")).toBe(true);
+  expect(tools.textContent).toContain("Built-in tools");
 });
 
 it("asks once before switching who sees the bot's chats", async () => {
@@ -695,7 +708,14 @@ describe("BotSettings for someone who can only use the bot", () => {
       container.querySelector<HTMLButtonElement | HTMLTextAreaElement>(selector)?.disabled;
     expect(locked('[aria-label="Avatar color"]')).toBe(true);
     expect(descriptionField().disabled).toBe(true);
-    expect(locked('[aria-label="Enable Remember"]')).toBe(true);
+    const toolSwitches = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="bot-settings-tools"] [role="switch"]',
+      ),
+    ];
+    expect(toolSwitches).toHaveLength(BUILTIN_TOOL_NAMES.length);
+    expect(toolSwitches.every((toggle) => toggle.disabled)).toBe(true);
+    expect(locked('[role="switch"][id$="-tool-remember"]')).toBe(true);
   });
 });
 

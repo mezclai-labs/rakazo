@@ -143,7 +143,7 @@ describe("lingui catalogs", () => {
     }
   });
 
-  it("translates bot settings labels and retains placeholders in every locale", () => {
+  it("translates the bot settings labels in every locale, keeping any placeholders", () => {
     for (const locale of UI_LOCALES) {
       const catalog = readFileSync(
         fileURLToPath(
@@ -157,9 +157,9 @@ describe("lingui catalogs", () => {
         "When it finishes or needs input",
         "Model",
         "Add open work",
-        "Disable a tool",
+        "Tools",
+        "Search tools",
         "Edit name",
-        "Enable {0}",
         "Permissions",
         "Skills",
       ]) {
