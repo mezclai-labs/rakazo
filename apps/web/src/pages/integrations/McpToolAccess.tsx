@@ -60,8 +60,9 @@ export function McpToolAccess({
   const activeDraft =
     draft && draft.id === assignment?.id && draft.serverRevision === serverRevision ? draft : null;
   const policy = activeDraft ?? assignment;
+  const policyRead = queries.spacePolicy.get.queryOptions();
   const spacePolicy = useQuery({
-    ...queries.spacePolicy.get.queryOptions(),
+    ...policyRead,
     enabled: open,
     staleTime: 0,
   });
@@ -72,9 +73,11 @@ export function McpToolAccess({
   const read = queries.mcp.assignments.toolNames.queryOptions({
     input: open && assignment ? { id: assignment.id } : skipToken,
   });
+  // A newer policy read supersedes older probes, even if their server response arrives last.
+  const policyReads = queryClient.getQueryState(policyRead.queryKey)?.dataUpdateCount;
   const tools = useQuery({
     ...read,
-    queryKey: [...read.queryKey, serverRevision],
+    queryKey: [...read.queryKey, serverRevision, spacePolicy.dataUpdatedAt, policyReads],
     enabled: open && !!assignment && policyReady && !policyDisallows,
     staleTime: 0,
     retry: false,

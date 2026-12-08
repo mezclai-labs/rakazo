@@ -6,7 +6,7 @@ import {
   MCP_OAUTH_CLIENT_REQUIRED,
   NO_SPACE_POLICY,
 } from "@rakazo/contracts";
-import { deferred } from "@rakazo/core/test-async";
+import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { act } from "react";
@@ -1550,6 +1550,48 @@ it("hides tool rules without discovery while blocked and restores the saved rule
     });
     expect(ui.button("Save tool access")).toBeUndefined();
   } finally {
+    await ui.unmount();
+  }
+});
+
+it("restores saved rules on unblock without waiting for an older discovery denial", async () => {
+  const ui = await toolEditorFixtures(["saved-missing"]);
+  const oldDiscovery = deferred<string[]>();
+  access.toolNames.mockReturnValueOnce(oldDiscovery.promise);
+  const allow: SpacePolicyView = { ...NO_SPACE_POLICY, canEdit: true };
+  api.spacePolicy.get.mockResolvedValue(allow);
+  try {
+    await ui.click("Tool access");
+    await ui.click("Editor");
+    await vi.waitFor(() => expect(access.toolNames).toHaveBeenCalledTimes(1));
+
+    api.spacePolicy.get.mockResolvedValue({ ...allow, allowedTools: [] });
+    await act(async () => spaceChanged("capabilities", client));
+    await vi.waitFor(() => expect(ui.host.textContent).toContain("MCP disabled by space policy"));
+    expect(access.toolNames).toHaveBeenCalledTimes(1);
+    expect(ui.host.textContent).not.toContain("Allowed tools");
+
+    api.spacePolicy.get.mockResolvedValue(allow);
+    await act(async () => spaceChanged("capabilities", client));
+    await vi.waitFor(() => {
+      expect(access.toolNames).toHaveBeenCalledTimes(2);
+      expect(ui.host.textContent).toContain("saved-missing");
+    });
+
+    await act(async () => {
+      oldDiscovery.reject(
+        Object.assign(new Error("fixture policy denial"), { code: MCP_DISABLED_BY_SPACE_POLICY }),
+      );
+      await flush();
+    });
+    expect(ui.host.textContent).not.toContain("MCP disabled by space policy");
+    expect(ui.host.textContent).toContain("saved-missing");
+    expect(ui.button("Save tool access")).toBeUndefined();
+    await ui.toggle("read.Notes");
+    expect(ui.button("Save tool access")?.disabled).toBe(false);
+    expect(access.setToolAccess).not.toHaveBeenCalled();
+  } finally {
+    oldDiscovery.resolve([]);
     await ui.unmount();
   }
 });
