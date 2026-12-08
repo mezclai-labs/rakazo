@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createRouterClient } from "@orpc/server";
 import { EncryptedSecretStore, McpConnector, withSecretPersistence } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
+import { MCP_DISABLED_BY_SPACE_POLICY, spaceToolKey } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { createDb, runAsSystem, runAsTenant } from "@rakazo/db";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -308,6 +309,112 @@ describe.skipIf(!enabled)("MCP server agents (PostgreSQL)", () => {
         ),
       );
       expect(await prisma.mcpServer.findUnique({ where: { id: target.id } })).toEqual(before);
+    }),
+  );
+
+  it(
+    "refuses blocked discovery before connecting and preserves saved rules across policy denial",
+    asActor(async () => {
+      const server = await client().mcp.servers.createForBots({
+        config: {
+          transport: "streamable_http",
+          slug: "space-policy-tools",
+          name: "Space policy tools",
+          endpoint: "https://tools-policy.example.test/mcp",
+          headers: {},
+          enabled: true,
+        },
+        botIds: [botIds.chief],
+      });
+      const assignment = (await client().mcp.assignments.all()).find(
+        (row) => row.serverId === server.id,
+      );
+      if (!assignment) throw new Error("Missing fixture assignment");
+      const stored = await client().mcp.assignments.setToolAccess({
+        id: assignment.id,
+        allowAllTools: false,
+        allowedTools: ["saved-missing"],
+      });
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      fetch.mockImplementation(async (input, init) => {
+        const { method, id } = (await new Request(input, init).json()) as {
+          method: string;
+          id?: number;
+        };
+        const result =
+          method === "initialize"
+            ? {
+                protocolVersion: "2025-11-25",
+                capabilities: { tools: {} },
+                serverInfo: { name: "fixture", version: "1" },
+              }
+            : { tools: [{ name: "available", inputSchema: { type: "object" } }] };
+        return id === undefined
+          ? new Response(null, { status: 202 })
+          : Response.json({ jsonrpc: "2.0", id, result });
+      });
+      const mcp = new McpConnector(prisma, secrets, {
+        network: { resolveHostname: async () => [{ address: "203.0.113.10", family: 4 }], fetch },
+      });
+      const { assignments, servers } = client(actor, mcp).mcp;
+      const spaceId = actor.spaceId;
+      try {
+        await runAsSystem("restrict MCP in test", () =>
+          prisma.spacePolicy.create({ data: { spaceId, restrictTools: true, allowedTools: [] } }),
+        );
+        await expect(servers.tools({ id: server.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(assignments.toolNames({ id: assignment.id })).rejects.toMatchObject({
+          code: MCP_DISABLED_BY_SPACE_POLICY,
+        });
+        await expect(
+          assignments.setToolAccess({
+            id: assignment.id,
+            allowAllTools: true,
+            allowedTools: [],
+          }),
+        ).rejects.toMatchObject({ code: MCP_DISABLED_BY_SPACE_POLICY });
+        expect(fetch).not.toHaveBeenCalled();
+        expect(await assignments.all()).toContainEqual(stored);
+
+        // The upstream management probe permits owners; the bot policy does not exempt them.
+        const { userId } = actor;
+        const member = {
+          id: randomUUID(),
+          organizationId,
+          userId,
+          role: "owner",
+          createdAt: new Date(),
+        };
+        await runAsSystem("grant fixture owner role", () => prisma.member.create({ data: member }));
+        try {
+          await expect(assignments.toolNames({ id: assignment.id })).rejects.toMatchObject({
+            code: MCP_DISABLED_BY_SPACE_POLICY,
+          });
+          expect(fetch).not.toHaveBeenCalled();
+          expect(await servers.tools({ id: server.id })).toMatchObject([{ name: "available" }]);
+          expect(fetch).toHaveBeenCalled();
+        } finally {
+          await runAsSystem("remove fixture owner role", () =>
+            prisma.member.delete({ where: { id: member.id } }),
+          );
+        }
+
+        await runAsSystem("allow MCP in test", () =>
+          prisma.spacePolicy.update({
+            where: { spaceId },
+            data: { allowedTools: [spaceToolKey("mcp", server.id)] },
+          }),
+        );
+        expect(await assignments.toolNames({ id: assignment.id })).toEqual(["available"]);
+        expect(await servers.tools({ id: server.id })).toMatchObject([{ name: "available" }]);
+        expect(fetch).toHaveBeenCalled();
+        expect(await assignments.all()).toContainEqual(stored);
+      } finally {
+        await mcp.close();
+        await runAsSystem("clear MCP test policy", () =>
+          prisma.spacePolicy.deleteMany({ where: { spaceId } }),
+        );
+      }
     }),
   );
 

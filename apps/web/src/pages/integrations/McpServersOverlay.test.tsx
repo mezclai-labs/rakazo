@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 
-import type { BotMcpServer, McpServer } from "@rakazo/contracts";
-import { MCP_OAUTH_CLIENT_REQUIRED } from "@rakazo/contracts";
+import type { BotMcpServer, McpServer, SpacePolicyView } from "@rakazo/contracts";
+import {
+  MCP_DISABLED_BY_SPACE_POLICY,
+  MCP_OAUTH_CLIENT_REQUIRED,
+  NO_SPACE_POLICY,
+} from "@rakazo/contracts";
 import { deferred } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
@@ -9,6 +13,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vitest";
 import { connectMcpOauth } from "../../lib/integrations/mcp-connect";
+import { spaceChanged } from "../../lib/query/space-changes";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { McpServersOverlay } from "./McpServersOverlay";
 
@@ -32,6 +37,7 @@ const access = vi.hoisted(() => ({
 const api = vi.hoisted(() => ({
   mcp: { servers: mocks, assignments: access, oauth: { disconnect: vi.fn() } },
   bots: { list: access.bots },
+  spacePolicy: { get: vi.fn() },
   me: vi.fn(),
 }));
 // One space, so no "Available in" choice appears.
@@ -258,6 +264,7 @@ vi.mock("@rakazo/ui-web", async () => {
 let client: QueryClient;
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  api.spacePolicy.get.mockReset().mockResolvedValue({ ...NO_SPACE_POLICY, canEdit: true });
   access.all.mockReset().mockResolvedValue([]);
   access.toolNames.mockReset();
   access.setToolAccess.mockReset();
@@ -1503,3 +1510,80 @@ it("drops an unsaved tool list from the previous revision when a saved endpoint 
     await ui.unmount();
   }
 });
+
+it("hides tool rules without discovery while blocked and restores the saved rules on unblock", async () => {
+  const ui = await toolEditorFixtures(["saved-missing"]);
+  const block: SpacePolicyView = { ...NO_SPACE_POLICY, allowedTools: [], canEdit: true };
+  const allow: SpacePolicyView = { ...block, allowedTools: ["mcp:Notes"] };
+  api.spacePolicy.get.mockResolvedValue(block);
+  try {
+    await ui.click("Tool access");
+    await ui.click("Editor");
+    const expectBlocked = () => {
+      expect(ui.host.textContent).toContain("MCP disabled by space policy");
+      expect(ui.host.textContent).not.toContain("Allowed tools");
+      expect(ui.host.textContent).not.toContain("saved-missing");
+      expect(ui.host.textContent).not.toContain("read.Notes");
+      expect(ui.button("Save tool access")).toBeUndefined();
+    };
+    await vi.waitFor(expectBlocked);
+    expect(access.toolNames).not.toHaveBeenCalled();
+
+    const changePolicy = async (policy: SpacePolicyView) => {
+      api.spacePolicy.get.mockResolvedValue(policy);
+      await act(async () => spaceChanged("capabilities", client));
+    };
+    await changePolicy(allow);
+    await ui.toggle("saved-missing");
+    expect(ui.button("Save tool access")?.disabled).toBe(false);
+
+    const probes = access.toolNames.mock.calls.length;
+    await changePolicy(block);
+    await vi.waitFor(expectBlocked);
+    expect(access.toolNames).toHaveBeenCalledTimes(probes);
+    expect(access.setToolAccess).not.toHaveBeenCalled();
+
+    await changePolicy(allow);
+    await vi.waitFor(() => {
+      expect(ui.host.textContent).toContain("saved-missing");
+      expect(ui.host.textContent).toContain("Not currently listed");
+    });
+    expect(ui.button("Save tool access")).toBeUndefined();
+  } finally {
+    await ui.unmount();
+  }
+});
+
+it.each(["discovery", "save"] as const)(
+  "hides cached rules after a policy denial from %s even before the policy read updates",
+  async (operation) => {
+    const ui = await toolEditorFixtures(["saved-missing"]);
+    const denial = Object.assign(new Error("fixture policy denial"), {
+      code: MCP_DISABLED_BY_SPACE_POLICY,
+    });
+    try {
+      await ui.click("Tool access");
+      await ui.click("Editor");
+      await ui.toggle("read.Notes");
+      if (operation === "discovery") {
+        access.toolNames.mockRejectedValueOnce(denial);
+        await ui.closeToolAccess();
+        await ui.click("Tool access");
+      } else {
+        const policy = deferred<SpacePolicyView>();
+        api.spacePolicy.get.mockReturnValueOnce(policy.promise);
+        access.setToolAccess.mockRejectedValueOnce(denial);
+        await ui.click("Save tool access");
+      }
+      await vi.waitFor(() => {
+        expect(ui.host.textContent).toContain("MCP disabled by space policy");
+        expect(ui.host.textContent).not.toContain("fixture policy denial");
+        expect(ui.host.textContent).not.toContain("saved-missing");
+        expect(ui.host.textContent).not.toContain("read.Notes");
+        expect(ui.button("Save tool access")).toBeUndefined();
+      });
+    } finally {
+      await ui.unmount();
+    }
+  },
+);

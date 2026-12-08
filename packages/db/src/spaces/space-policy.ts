@@ -3,6 +3,7 @@ import type { SpacePolicy } from "@rakazo/contracts";
 import {
   allowedSpaceToolIds,
   canonicalSpaceToolKey,
+  mcpServerToolKeys,
   NO_SPACE_POLICY,
   SPACE_ALLOWED_TOOLS_MAX,
   spaceToolAllowed,
@@ -16,6 +17,8 @@ import type { Prisma, PrismaClient } from "../database/client.js";
 import { runAsSystemInTransaction } from "../database/row-security.js";
 import { personalOrOrganizationItemIn } from "./organization-items.js";
 import { isSpaceOwner, requireSpaceOwner } from "./space-members.js";
+
+export { mcpServerToolKeys } from "@rakazo/contracts";
 
 type SpaceRef = { spaceId: string; userId: string };
 type PolicyDb = Pick<PrismaClient, "spacePolicy">;
@@ -215,14 +218,6 @@ export async function assertToolAllowed(
   const { allowedTools } = await readSpacePolicy(db, ref.spaceId);
   if (spaceToolAllowed(allowedTools, keys)) return;
   if (!(await isSpaceOwner(db, ref))) throw new ToolNotAllowedError();
-}
-
-/** The keys that allow an MCP server: its own, or the capability that installed it. */
-export function mcpServerToolKeys(server: { id: string; installId: string | null }): string[] {
-  return [
-    spaceToolKey("mcp", server.id),
-    ...(server.installId ? [spaceToolKey("capability", server.installId)] : []),
-  ];
 }
 
 /** Signing a server in connects it, so a limited Space's member signs in only allowed ones. */

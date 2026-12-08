@@ -23,7 +23,6 @@ import {
   assertToolAllowed,
   availableInSpace,
   IsolationError,
-  isRecordNotFound,
   isUniqueViolation,
   lockManagedOrganization,
   lockOwner,
@@ -67,6 +66,7 @@ import {
 } from "../integrations/mcp-servers.js";
 import { serverAvailability } from "../spaces/name-claims.js";
 import type { RouterContext } from "./context.js";
+import { mcpToolAccessRoutes } from "./mcp-tool-access.js";
 import { computerContext } from "./shared.js";
 
 export function mcpRoutes(ctx: RouterContext) {
@@ -85,16 +85,6 @@ export function mcpRoutes(ctx: RouterContext) {
     announceMcpServer,
     authed,
   } = ctx;
-  function toolAccessAssignment(actor: Actor, id: string): Prisma.BotMcpServerWhereUniqueInput {
-    return {
-      id,
-      userId: actor.userId,
-      spaceId: actor.spaceId,
-      bot: { spaceId: actor.spaceId, archivedAt: null },
-      server: availableInSpace(actor),
-    };
-  }
-
   async function approveMcpAssignment(
     actor: Actor,
     input: { botId: string; serverId: string; threadId?: string; messageId?: string },
@@ -811,28 +801,7 @@ export function mcpRoutes(ctx: RouterContext) {
           });
           return rows.map(mcpAssignmentDto);
         }),
-        toolNames: authed.mcp.assignments.toolNames.handler(
-          async ({ context: { actor }, input }) => {
-            const assignment = await deps.prisma.botMcpServer.findUnique({
-              where: toolAccessAssignment(actor, input.id),
-              include: { server: true },
-            });
-            if (!assignment) throw new ClientError("NOT_FOUND", "Resource not found");
-            return probeToolCatalog(assignment.server, actor, "toolNames");
-          },
-        ),
-        setToolAccess: authed.mcp.assignments.setToolAccess.handler(async ({ context, input }) => {
-          try {
-            const row = await deps.prisma.botMcpServer.update({
-              where: toolAccessAssignment(context.actor, input.id),
-              data: { allowAllTools: input.allowAllTools, allowedTools: input.allowedTools },
-            });
-            return mcpAssignmentDto(row);
-          } catch (error) {
-            if (isRecordNotFound(error)) throw new ClientError("NOT_FOUND", "Resource not found");
-            throw error;
-          }
-        }),
+        ...mcpToolAccessRoutes(ctx),
         approve: authed.mcp.assignments.approve.handler(({ context, input }) =>
           approveMcpAssignment(context.actor, input),
         ),

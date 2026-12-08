@@ -582,8 +582,7 @@ export function McpServerForm({
               assignments={assignments}
               allBots={editing.allBots ?? false}
               disabled={!assignmentsReady || saving}
-              serverName={editing.name}
-              serverRevision={editing.revision}
+              server={editing}
             />
           ) : null}
         </div>

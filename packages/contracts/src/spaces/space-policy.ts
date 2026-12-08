@@ -50,6 +50,14 @@ export function spaceToolKey(kind: SpaceToolKind, id: string): string {
   return `${kind}:${kind === "app" ? id.trim().toLowerCase() : id}`;
 }
 
+/** The keys that allow an MCP server: its own, or the capability that installed it. */
+export function mcpServerToolKeys(server: { id: string; installId?: string | null }): string[] {
+  return [
+    spaceToolKey("mcp", server.id),
+    ...(server.installId ? [spaceToolKey("capability", server.installId)] : []),
+  ];
+}
+
 /** A saved key in the form `spaceToolKey` builds, so an app matches whatever case it was sent in. */
 export function canonicalSpaceToolKey(key: string): string {
   const kind = SpaceToolKindSchema.parse(key.slice(0, key.indexOf(":")));

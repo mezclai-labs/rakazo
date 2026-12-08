@@ -1,5 +1,10 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { Bot, BotMcpServer } from "@rakazo/contracts";
+import type { Bot, BotMcpServer, McpServer } from "@rakazo/contracts";
+import {
+  MCP_DISABLED_BY_SPACE_POLICY,
+  mcpServerToolKeys,
+  spaceToolAllowed,
+} from "@rakazo/contracts";
 import { writeSaved } from "@rakazo/core/query";
 import {
   Button,
@@ -16,10 +21,10 @@ import {
   toast,
 } from "@rakazo/ui-web";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ErrorNotice } from "../../components/ErrorNotice";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
-import { errorDetails } from "../../lib/query/user-error";
+import { errorCode, errorDetails } from "../../lib/query/user-error";
 
 type ToolPolicy = Pick<BotMcpServer, "allowAllTools" | "allowedTools">;
 
@@ -28,17 +33,16 @@ export function McpToolAccess({
   assignments,
   allBots,
   disabled,
-  serverName,
-  serverRevision,
+  server,
 }: {
   bots: Bot[];
   assignments: BotMcpServer[];
   allBots: boolean;
   disabled: boolean;
-  serverName: string;
-  serverRevision: number;
+  server: McpServer;
 }) {
   const { t } = useLingui();
+  const { revision: serverRevision } = server;
   const [open, setOpen] = useState(false);
   const [botId, setBotId] = useState<string | null>(null);
   const [draft, setDraft] = useState<(ToolPolicy & { id: string; serverRevision: number }) | null>(
@@ -56,16 +60,26 @@ export function McpToolAccess({
   const activeDraft =
     draft && draft.id === assignment?.id && draft.serverRevision === serverRevision ? draft : null;
   const policy = activeDraft ?? assignment;
+  const spacePolicy = useQuery({
+    ...queries.spacePolicy.get.queryOptions(),
+    enabled: open,
+    staleTime: 0,
+  });
+  const policyDisallows =
+    spacePolicy.data !== undefined &&
+    !spaceToolAllowed(spacePolicy.data.allowedTools, mcpServerToolKeys(server));
+  const policyReady = spacePolicy.isSuccess && spacePolicy.fetchStatus === "idle";
   const read = queries.mcp.assignments.toolNames.queryOptions({
     input: open && assignment ? { id: assignment.id } : skipToken,
   });
   const tools = useQuery({
     ...read,
     queryKey: [...read.queryKey, serverRevision],
+    enabled: open && !!assignment && policyReady && !policyDisallows,
     staleTime: 0,
     retry: false,
   });
-  const catalogReady = tools.isSuccess && tools.fetchStatus === "idle";
+  const [deniedSavePolicyAt, setDeniedSavePolicyAt] = useState<number | null>(null);
   const save = useSave({
     save: async (input: ToolPolicy & { id: string }, rpc) => {
       const saved = await rpc.mcp.assignments.setToolAccess(input);
@@ -73,11 +87,25 @@ export function McpToolAccess({
         rows?.map((row) => (row.id === saved.id ? saved : row)),
       );
     },
+    onFailed: (error) => {
+      if (errorCode(error) !== MCP_DISABLED_BY_SPACE_POLICY) return;
+      setDeniedSavePolicyAt(spacePolicy.dataUpdatedAt);
+      void queryClient.invalidateQueries({ queryKey: queries.spacePolicy.get.queryKey() });
+    },
     onSaved: () => {
       setDraft(null);
       toast.success(t`Tool access saved`);
     },
   });
+  const policyBlocked =
+    policyDisallows ||
+    (assignment !== undefined && errorCode(tools.error) === MCP_DISABLED_BY_SPACE_POLICY) ||
+    (deniedSavePolicyAt !== null && spacePolicy.dataUpdatedAt <= deniedSavePolicyAt);
+  useEffect(() => {
+    if (policyBlocked) setDraft(null);
+  }, [policyBlocked]);
+  const catalogReady =
+    policyReady && !policyBlocked && tools.isSuccess && tools.fetchStatus === "idle";
   if (eligible.length === 0) return null;
 
   const names = [...new Set(tools.data)].sort();
@@ -114,7 +142,7 @@ export function McpToolAccess({
             <DialogTitle>
               <Trans>Tool access</Trans>
             </DialogTitle>
-            <DialogDescription className="truncate">{serverName}</DialogDescription>
+            <DialogDescription className="truncate">{server.name}</DialogDescription>
           </DialogHeader>
           <Field>
             <FieldLabel htmlFor={`${fieldId}-bot`}>
@@ -133,17 +161,35 @@ export function McpToolAccess({
               }}
             />
           </Field>
-          {bot && !assignment ? (
+          {bot && policyBlocked ? (
+            <p role="status" className="text-label text-muted-foreground">
+              <Trans>MCP disabled by space policy</Trans>
+            </p>
+          ) : null}
+          {bot && !policyBlocked && spacePolicy.error ? (
+            <ErrorNotice error={errorDetails(spacePolicy.error, t`Could not check space policy`)}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={spacePolicy.isFetching}
+                onClick={() => void spacePolicy.refetch()}
+              >
+                <Trans>Retry</Trans>
+              </Button>
+            </ErrorNotice>
+          ) : null}
+          {bot && !assignment && policyReady && !policyBlocked ? (
             <p className="text-label text-muted-foreground">
               <Trans>All tools, including future tools (default, read-only here).</Trans>
             </p>
           ) : null}
-          {assignment && tools.isFetching ? (
+          {assignment && !policyBlocked && (spacePolicy.isFetching || tools.isFetching) ? (
             <p role="status" className="flex items-center gap-2 text-label text-muted-foreground">
               <Spinner /> <Trans>Loading tools…</Trans>
             </p>
           ) : null}
-          {assignment && tools.error ? (
+          {assignment && policyReady && !policyBlocked && tools.error ? (
             <ErrorNotice error={errorDetails(tools.error, t`Could not load tools`)}>
               <Button
                 type="button"
@@ -156,7 +202,7 @@ export function McpToolAccess({
               </Button>
             </ErrorNotice>
           ) : null}
-          {assignment && policy && tools.data ? (
+          {assignment && policy && policyReady && !policyBlocked && tools.data ? (
             <>
               <Field>
                 <FieldLabel htmlFor={`${fieldId}-mode`}>
@@ -216,7 +262,9 @@ export function McpToolAccess({
                   })}
                 </div>
               ) : null}
-              {activeDraft && save.error ? (
+              {activeDraft &&
+              save.error &&
+              errorCode(save.error) !== MCP_DISABLED_BY_SPACE_POLICY ? (
                 <ErrorNotice error={errorDetails(save.error, t`Could not save tool access`)} />
               ) : null}
               {activeDraft ? (
