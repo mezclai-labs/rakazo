@@ -275,7 +275,7 @@ describe("BotSettings rarely changed settings", () => {
 });
 
 describe("BotSettings built-in tool switches", () => {
-  it("shows every built-in tool switched on, each labelled, for a bot that never turned one off", async () => {
+  it("shows every built-in tool switched on, each labelled with its readable name, for a bot that never turned one off", async () => {
     await renderSettings(
       vi.fn(async () => undefined),
       { ...bot, disabledBuiltinTools: [] },
@@ -284,7 +284,12 @@ describe("BotSettings built-in tool switches", () => {
       '[data-testid="bot-settings-tools"] [role="switch"]',
     );
     expect(switches).toHaveLength(BUILTIN_TOOL_NAMES.length);
-    for (const name of BUILTIN_TOOL_NAMES) expect(toolIsOn(name)).toBe(true);
+    for (const name of BUILTIN_TOOL_NAMES) {
+      expect(toolIsOn(name)).toBe(true);
+      const label = container.querySelector(`label[for="${toolSwitch(name).id}"]`)?.textContent;
+      const readable = name.replaceAll("_", " ");
+      expect(label, name).toBe(readable.charAt(0).toUpperCase() + readable.slice(1));
+    }
     expect(
       container.querySelector(`label[for="${toolSwitch("web_search").id}"]`)?.textContent,
     ).toBe("Web search");
@@ -533,6 +538,30 @@ describe("BotSettings built-in tool switches", () => {
     );
     searchTools("");
     expect(shownTools()).toHaveLength(BUILTIN_TOOL_NAMES.length);
+  });
+
+  it("finds list_files when LIST is typed in a Turkish-locale browser", async () => {
+    const lowerInLocale = String.prototype.toLocaleLowerCase;
+    // Act as a Turkish browser: locale-default lowercasing turns "I" into dotless "ı".
+    const turkish = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (
+      this: string,
+      locales?: Intl.LocalesArgument,
+    ) {
+      return lowerInLocale.call(this, locales ?? "tr-TR");
+    });
+    try {
+      expect("LIST".toLocaleLowerCase()).toBe("lıst");
+      await renderSettings(vi.fn(async () => undefined));
+
+      searchTools("LIST");
+
+      const shown = [
+        ...container.querySelectorAll('[data-testid="bot-settings-tools"] [role="switch"]'),
+      ].map((toggle) => toggle.id.split("-tool-")[1]);
+      expect(shown).toContain("list_files");
+    } finally {
+      turkish.mockRestore();
+    }
   });
 
   it("folds the built-in tools under their heading and opens them again when searching", async () => {

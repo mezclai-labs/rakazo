@@ -303,10 +303,11 @@ export function ToolsGroup({
   const { t } = useLingui();
   const [query, setQuery] = useState("");
   const disabled = disabledBuiltinToolSet(disabledBuiltinTools);
-  const needle = query.trim().toLocaleLowerCase();
+  // Tool names and labels are ASCII. A locale-aware lowercase would turn "I" into Turkish "ı".
+  const needle = query.trim().toLowerCase();
   const shown = needle
     ? BUILTIN_TOOL_NAMES.filter(
-        (name) => name.includes(needle) || humanizeTool(name).toLocaleLowerCase().includes(needle),
+        (name) => name.includes(needle) || humanizeTool(name).toLowerCase().includes(needle),
       )
     : BUILTIN_TOOL_NAMES;
   return (
