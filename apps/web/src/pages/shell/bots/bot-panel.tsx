@@ -44,6 +44,7 @@ import { ROUTINE_PREVIEW_COUNT, RoutineList } from "../../routines/RoutineList";
 import { PanelHeader } from "../panel-header";
 import { AvatarStudioPopover } from "./avatar-studio-popover";
 import { BotAccessSection } from "./bot-access-section";
+import { BotMcpToolSections } from "./bot-mcp-tools";
 import {
   ConversationModeRow,
   DescriptionGroup,
@@ -891,6 +892,9 @@ export function BotSettings({
               disabledBuiltinTools={disabledBuiltinTools}
               disabled={!canEdit}
               onToolChange={setBuiltinToolEnabled}
+              after={(needle) => (
+                <BotMcpToolSections ids={ids} botId={bot.id} needle={needle} disabled={!canEdit} />
+              )}
             />
           </div>
         </div>
