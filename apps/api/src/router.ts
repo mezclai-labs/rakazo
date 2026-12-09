@@ -66,6 +66,7 @@ import { accountRoutes } from "./routes/account.js";
 import { availabilityRoutes } from "./routes/availability.js";
 import { boardsRoutes } from "./routes/boards.js";
 import { botAvatarRoutes } from "./routes/bot-avatars.js";
+import { botMcpToolRoutes } from "./routes/bot-mcp-tools.js";
 import { botsRoutes } from "./routes/bots.js";
 import { calendarRoutes } from "./routes/calendar.js";
 import { capabilitiesRoutes } from "./routes/capabilities.js";
@@ -255,6 +256,7 @@ export function createRouter(deps: RouterDeps) {
     ...boardsRoutes(ctx),
     ...capabilitiesRoutes(ctx),
     ...mcpRoutes(ctx),
+    ...botMcpToolRoutes(ctx),
     ...onboardingRoutes(ctx),
     ...availabilityRoutes(ctx),
     ...devicesRoutes(ctx),

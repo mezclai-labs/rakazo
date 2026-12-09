@@ -268,6 +268,25 @@ export function assertMcpOAuthTemplates(
   }
 }
 
+/** A server a bot gets in the viewer's runs, with the viewer's switches for its tools. */
+export function botMcpToolServerDto(assignment: {
+  serverId: string;
+  allowAllTools: boolean;
+  allowedTools: unknown;
+  server: { name: string; organizationId: string | null; allBots: boolean };
+}) {
+  return {
+    serverId: assignment.serverId,
+    name: assignment.server.name,
+    organization: assignment.server.organizationId !== null,
+    allBots: assignment.server.allBots,
+    allowAllTools: assignment.allowAllTools,
+    allowedTools: Array.isArray(assignment.allowedTools)
+      ? assignment.allowedTools.filter((item): item is string => typeof item === "string")
+      : [],
+  };
+}
+
 export function mcpAssignmentDto(row: {
   id: string;
   botId: string;

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type { Bot } from "@rakazo/contracts";
+import { BUILTIN_TOOL_NAMES } from "@rakazo/contracts";
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred, flush } from "@rakazo/core/test-async";
 import type * as UiWeb from "@rakazo/ui-web";
@@ -34,6 +35,8 @@ vi.mock("../../../lib/query/rpc", () => {
     },
     // This server receives no email, so the panel offers no address.
     bots: { emailAddress: vi.fn(async () => null), get: vi.fn(async () => bot) },
+    // The bot gets no MCP server, so only built-in tools have switches.
+    botMcpTools: { servers: vi.fn(async () => []) },
   };
   return {
     rpc,
@@ -43,7 +46,13 @@ vi.mock("../../../lib/query/rpc", () => {
   };
 });
 vi.mock("@rakazo/ui-web", async (importOriginal) => ({
-  OptionSelect: (await importOriginal<typeof UiWeb>()).OptionSelect,
+  ...pick(await importOriginal<typeof UiWeb>(), [
+    "OptionSelect",
+    "ListSearchInput",
+    "Collapsible",
+    "CollapsibleTrigger",
+    "CollapsibleContent",
+  ]),
   SectionHeading: ({ variant, ...props }: ComponentProps<"h3"> & { variant?: string }) => (
     <h3 data-variant={variant} {...props} />
   ),
@@ -82,8 +91,11 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => ({
   Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   PopoverTrigger: (props: ComponentProps<"button">) => <button type="button" {...props} />,
   PopoverContent: () => null,
-  ListSearchInput: () => null,
 }));
+
+function pick<T extends object, K extends keyof T>(source: T, keys: readonly K[]) {
+  return Object.fromEntries(keys.map((key) => [key, source[key]])) as Pick<T, K>;
+}
 vi.mock("./memory-suggestions-section", () => ({ MemorySuggestionsSection: () => null }));
 vi.mock("../../space/ScratchpadSection", () => ({ ScratchpadSection: () => null }));
 vi.mock("../../space/KnowledgeSection", () => ({ KnowledgeSection: () => null }));
@@ -165,15 +177,25 @@ function setField(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-async function toolOptions(picker: HTMLElement) {
-  await act(async () => picker.click());
-  return [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+function toolSwitch(name: string) {
+  const toggle = container.querySelector<HTMLButtonElement>(`[role="switch"][id$="-tool-${name}"]`);
+  if (!toggle) throw new Error(`Missing switch for ${name}`);
+  return toggle;
 }
 
-async function submitToolName(picker: HTMLElement, label: string) {
-  const option = (await toolOptions(picker)).find((entry) => entry.textContent === label);
-  await act(async () => option?.click());
+function toolIsOn(name: string) {
+  return toolSwitch(name).getAttribute("aria-checked") === "true";
+}
+
+async function flipTool(name: string) {
+  await act(async () => toolSwitch(name).click());
   await act(flush);
+}
+
+function searchTools(value: string) {
+  const input = container.querySelector<HTMLInputElement>('input[aria-label="Search tools"]');
+  if (!input) throw new Error("Missing tool search");
+  act(() => setField(input, value));
 }
 
 async function renderSettings(onSave: (patch: SavePatch) => Promise<void>, currentBot = bot) {
@@ -208,7 +230,6 @@ describe("BotSettings rarely changed settings", () => {
       { ...bot, disabledBuiltinTools: [] },
     );
     for (const row of rows) expect(container.querySelector(`[id$="${row}"]`)).toBeNull();
-    expect(container.querySelector('[data-testid="bot-settings-tools"]')).toBeNull();
   });
 
   it("shows each one the bot has changed, and keeps it after it is put back", async () => {
@@ -255,54 +276,87 @@ describe("BotSettings rarely changed settings", () => {
   });
 });
 
-describe("BotSettings disabled tools", () => {
-  it("omits the disabled-tool list from an unrelated save", async () => {
+describe("BotSettings built-in tool switches", () => {
+  it("shows every built-in tool switched on, each labelled with its readable name, for a bot that never turned one off", async () => {
+    await renderSettings(
+      vi.fn(async () => undefined),
+      { ...bot, disabledBuiltinTools: [] },
+    );
+    const switches = container.querySelectorAll(
+      '[data-testid="bot-settings-tools"] [role="switch"]',
+    );
+    expect(switches).toHaveLength(BUILTIN_TOOL_NAMES.length);
+    for (const name of BUILTIN_TOOL_NAMES) {
+      expect(toolIsOn(name)).toBe(true);
+      const label = container.querySelector(`label[for="${toolSwitch(name).id}"]`)?.textContent;
+      const readable = name.replaceAll("_", " ");
+      expect(label, name).toBe(readable.charAt(0).toUpperCase() + readable.slice(1));
+    }
+    expect(
+      container.querySelector(`label[for="${toolSwitch("web_search").id}"]`)?.textContent,
+    ).toBe("Web search");
+  });
+
+  it("leaves the tool list out of a save for another setting", async () => {
     const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => undefined);
     await renderSettings(onSave);
 
-    const save = [...container.querySelectorAll("button")].find(
-      (button) => button.getAttribute("role") === "switch" && button.id.endsWith("-notify-finish"),
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[role="switch"][id$="-notify-finish"]')!.click(),
     );
-    if (!save) throw new Error("Missing save button");
-    await act(async () => {
-      save.click();
-    });
     await act(flush);
 
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty("disabledBuiltinTools");
   });
 
-  it("sends the disabled-tool list when that list changes", async () => {
+  it("saves the list without a tool when its switch is turned back on", async () => {
+    const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => undefined);
+    await renderSettings(onSave);
+    expect(toolIsOn("remember")).toBe(false);
+
+    await flipTool("remember");
+
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ disabledBuiltinTools: [] }));
+    expect(toolIsOn("remember")).toBe(true);
+  });
+
+  it("adds a tool to the saved list when its switch is turned off", async () => {
     const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => undefined);
     await renderSettings(onSave);
 
-    const toggle = container.querySelector<HTMLButtonElement>('[aria-label="Enable Remember"]');
-    if (!toggle) throw new Error("Missing tool toggle");
-    await act(async () => {
-      toggle.click();
-    });
-    await act(flush);
+    await flipTool("web_search");
 
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ disabledBuiltinTools: [] }));
+    expect(onSave.mock.calls[0]?.[0].disabledBuiltinTools).toEqual(["remember", "web_search"]);
+    expect(toolIsOn("web_search")).toBe(false);
   });
 
-  it("uses a refreshed server list for the next addition and removal", async () => {
+  it("turns Service call on by also clearing the retired service_search entry", async () => {
+    const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => undefined);
+    await renderSettings(onSave, { ...bot, disabledBuiltinTools: ["service_search"] });
+    expect(toolIsOn("service_call")).toBe(false);
+
+    await flipTool("service_call");
+
+    expect(onSave.mock.calls[0]?.[0].disabledBuiltinTools).toEqual([]);
+    expect(toolIsOn("service_call")).toBe(true);
+  });
+
+  it("shows a change made elsewhere and builds the next switch change on it", async () => {
     const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => undefined);
     await renderSettings(onSave);
     await renderSettings(onSave, { ...bot, disabledBuiltinTools: ["web_fetch"] });
-    expect(container.querySelector('[id$="-disabled-remember"]')).toBeNull();
-    const input = container.querySelector<HTMLElement>('[id$="-disabled-tools"]')!;
-    await submitToolName(input, "Web search");
+    expect(toolIsOn("remember")).toBe(true);
+    expect(toolIsOn("web_fetch")).toBe(false);
+
+    await flipTool("web_search");
     expect(onSave.mock.calls[0]?.[0].disabledBuiltinTools).toEqual(["web_fetch", "web_search"]);
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[id$="-disabled-web_fetch"]')!.click();
-    });
+    await flipTool("web_fetch");
     expect(onSave.mock.calls[1]?.[0].disabledBuiltinTools).toEqual(["web_search"]);
   });
 
   it.each([false, true])(
-    "rebases a refresh during an in-flight save (reject: %s)",
+    "keeps a change made elsewhere during an in-flight switch save (save rejected: %s)",
     async (reject) => {
       let release: Deferred | undefined;
       const onSave = vi
@@ -314,25 +368,24 @@ describe("BotSettings disabled tools", () => {
         })
         .mockResolvedValue(undefined);
       await renderSettings(onSave);
-      const input = container.querySelector<HTMLElement>('[id$="-disabled-tools"]')!;
-      await submitToolName(input, "Web search");
+      await flipTool("web_search");
       await renderSettings(onSave, { ...bot, disabledBuiltinTools: ["web_fetch"] });
       await act(async () => {
         release?.resolve();
       });
       await act(flush);
-      expect(container.querySelector('[id$="-disabled-remember"]')).toBeNull();
-      expect(container.querySelector('[id$="-disabled-web_fetch"]')).not.toBeNull();
+      expect(toolIsOn("remember")).toBe(true);
+      expect(toolIsOn("web_fetch")).toBe(false);
       if (reject) {
-        expect(container.querySelector('[id$="-disabled-web_search"]')).toBeNull();
-        await submitToolName(input, "Web search");
+        expect(toolIsOn("web_search")).toBe(true);
+        await flipTool("web_search");
       }
       expect(onSave.mock.calls[1]?.[0].disabledBuiltinTools).toEqual(["web_fetch", "web_search"]);
-      expect(container.querySelector('[id$="-disabled-web_search"]')).not.toBeNull();
+      expect(toolIsOn("web_search")).toBe(false);
     },
   );
 
-  it("rebases queued edits and a removal on a refresh during a save", async () => {
+  it("applies queued switch changes on top of a change made elsewhere during a save", async () => {
     let release: Deferred | undefined;
     const onSave = vi
       .fn<(patch: SavePatch) => Promise<void>>()
@@ -342,11 +395,8 @@ describe("BotSettings disabled tools", () => {
       })
       .mockResolvedValue(undefined);
     await renderSettings(onSave);
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[id$="-disabled-remember"]')!.click();
-    });
-    const input = container.querySelector<HTMLElement>('[id$="-disabled-tools"]')!;
-    await submitToolName(input, "Web search");
+    await flipTool("remember");
+    await flipTool("web_search");
     await renderSettings(onSave, { ...bot, disabledBuiltinTools: ["remember", "web_fetch"] });
     await act(async () => {
       release?.resolve();
@@ -357,70 +407,60 @@ describe("BotSettings disabled tools", () => {
       ["web_fetch"],
       ["web_fetch", "web_search"],
     ]);
-    expect(container.querySelector('[id$="-disabled-remember"]')).toBeNull();
-    expect(container.querySelector('[id$="-disabled-web_fetch"]')).not.toBeNull();
-    expect(container.querySelector('[id$="-disabled-web_search"]')).not.toBeNull();
+    expect(toolIsOn("remember")).toBe(true);
+    expect(toolIsOn("web_fetch")).toBe(false);
+    expect(toolIsOn("web_search")).toBe(false);
   });
 
-  it("reconciles a fresh server list even when it matches the opening value", async () => {
+  it("shows a refreshed server list even when it matches the list the panel opened with", async () => {
     const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => undefined);
     await renderSettings(onSave);
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[id$="-disabled-remember"]')!.click();
-    });
-    expect(container.querySelector('[id$="-disabled-remember"]')).toBeNull();
+    await flipTool("remember");
+    expect(toolIsOn("remember")).toBe(true);
     await renderSettings(onSave, { ...bot, disabledBuiltinTools: ["remember"] });
-    expect(container.querySelector('[id$="-disabled-remember"]')).not.toBeNull();
-    const input = container.querySelector<HTMLElement>('[id$="-disabled-tools"]')!;
-    await submitToolName(input, "Web search");
+    expect(toolIsOn("remember")).toBe(false);
+    await flipTool("web_search");
     expect(onSave.mock.calls[1]?.[0].disabledBuiltinTools).toEqual(["remember", "web_search"]);
   });
 
-  it("drops a failed disable so the same name can be saved again", async () => {
+  it("puts a switch back on when turning the tool off fails, so it can be turned off again", async () => {
     let fail = true;
     const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => {
       if (fail) throw new Error("Network failed");
     });
     await renderSettings(onSave);
 
-    const input = container.querySelector<HTMLElement>('[id$="-disabled-tools"]');
-    if (!input) throw new Error("Missing tool field");
-    await submitToolName(input, "Web search");
+    await flipTool("web_search");
 
     expect(container.textContent).toContain("Network failed");
-    expect(container.textContent).toContain("Remember");
-    expect(container.querySelector('[id$="-disabled-web_search"]')).toBeNull();
+    expect(toolIsOn("remember")).toBe(false);
+    expect(toolIsOn("web_search")).toBe(true);
 
     fail = false;
-    await submitToolName(input, "Web search");
+    await flipTool("web_search");
 
     expect(onSave).toHaveBeenCalledTimes(2);
     expect(onSave.mock.calls[1]?.[0]).toEqual(
       expect.objectContaining({ disabledBuiltinTools: ["remember", "web_search"] }),
     );
-    expect(container.querySelector('[id$="-disabled-web_search"]')).not.toBeNull();
+    expect(toolIsOn("web_search")).toBe(false);
     expect(container.textContent).not.toContain("Network failed");
   });
 
-  it("restores a tool when turning it back on fails", async () => {
+  it("puts a switch back off when turning the tool on fails", async () => {
     const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async () => {
       throw new Error("Network failed");
     });
     await renderSettings(onSave);
 
-    const toggle = container.querySelector<HTMLButtonElement>('[id$="-disabled-remember"]');
-    if (!toggle) throw new Error("Missing tool toggle");
-    await act(async () => {
-      toggle.click();
-    });
-    await act(flush);
+    await flipTool("remember");
 
     expect(container.textContent).toContain("Network failed");
-    expect(container.querySelector('[id$="-disabled-remember"]')).not.toBeNull();
+    expect(toolIsOn("remember")).toBe(false);
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ disabledBuiltinTools: [] }));
   });
 
-  it("keeps a newer disable when an earlier save fails", async () => {
+  it("keeps a later switch change when an earlier save fails", async () => {
     let releaseFirst: Deferred | undefined;
     const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async (patch) => {
       const tools = patch.disabledBuiltinTools ?? [];
@@ -432,14 +472,12 @@ describe("BotSettings disabled tools", () => {
     });
     await renderSettings(onSave);
 
-    const input = container.querySelector<HTMLElement>('[id$="-disabled-tools"]');
-    if (!input) throw new Error("Missing tool field");
-    await submitToolName(input, "Web search");
+    await flipTool("web_search");
     expect(releaseFirst).toBeDefined();
-    await submitToolName(input, "Web fetch");
+    await flipTool("web_fetch");
 
-    expect(container.querySelector('[id$="-disabled-web_search"]')).not.toBeNull();
-    expect(container.querySelector('[id$="-disabled-web_fetch"]')).not.toBeNull();
+    expect(toolIsOn("web_search")).toBe(false);
+    expect(toolIsOn("web_fetch")).toBe(false);
 
     await act(async () => {
       releaseFirst?.resolve();
@@ -453,12 +491,12 @@ describe("BotSettings disabled tools", () => {
         disabledBuiltinTools: ["remember", "web_search", "web_fetch"],
       }),
     );
-    expect(container.querySelector('[id$="-disabled-web_search"]')).not.toBeNull();
-    expect(container.querySelector('[id$="-disabled-web_fetch"]')).not.toBeNull();
+    expect(toolIsOn("web_search")).toBe(false);
+    expect(toolIsOn("web_fetch")).toBe(false);
     expect(container.textContent).not.toContain("Network failed");
   });
 
-  it("returns to the last saved list when a later disable also fails", async () => {
+  it("returns every switch to the last saved list when the queued saves all fail", async () => {
     let releaseFirst: Deferred | undefined;
     const onSave = vi.fn<(patch: SavePatch) => Promise<void>>(async (patch) => {
       const tools = patch.disabledBuiltinTools ?? [];
@@ -470,10 +508,8 @@ describe("BotSettings disabled tools", () => {
     });
     await renderSettings(onSave);
 
-    const input = container.querySelector<HTMLElement>('[id$="-disabled-tools"]');
-    if (!input) throw new Error("Missing tool field");
-    await submitToolName(input, "Web search");
-    await submitToolName(input, "Web fetch");
+    await flipTool("web_search");
+    await flipTool("web_fetch");
     await act(async () => {
       releaseFirst?.resolve();
     });
@@ -481,23 +517,68 @@ describe("BotSettings disabled tools", () => {
     await act(flush);
 
     expect(container.textContent).toContain("Network failed");
-    expect(container.querySelector('[id$="-disabled-remember"]')).not.toBeNull();
-    expect(container.querySelector('[id$="-disabled-web_search"]')).toBeNull();
-    expect(container.querySelector('[id$="-disabled-web_fetch"]')).toBeNull();
+    expect(toolIsOn("remember")).toBe(false);
+    expect(toolIsOn("web_search")).toBe(true);
+    expect(toolIsOn("web_fetch")).toBe(true);
   });
 
-  it("offers only known tools and excludes tools already disabled", async () => {
+  it("narrows the switches to tools whose label or name matches the search, and says when none do", async () => {
     await renderSettings(vi.fn(async () => undefined));
-    const picker = container.querySelector<HTMLElement>('[id$="-disabled-tools"]')!;
-    const labels = async () => (await toolOptions(picker)).map((option) => option.textContent);
-    const offered = await labels();
-    expect(offered).toContain("Web search");
-    expect(offered).not.toContain("Remember");
-    await act(async () => picker.click());
-    await submitToolName(picker, "Web search");
-    const remaining = await labels();
-    expect(remaining).toContain("Web fetch");
-    expect(remaining).not.toContain("Web search");
+    const shownTools = () =>
+      [...container.querySelectorAll('[data-testid="bot-settings-tools"] [role="switch"]')].map(
+        (toggle) => toggle.id.split("-tool-")[1],
+      );
+
+    searchTools("Web s");
+    expect(shownTools()).toEqual(["web_search"]);
+    searchTools("web_fe");
+    expect(shownTools()).toEqual(["web_fetch"]);
+    searchTools("no tool has this name");
+    expect(shownTools()).toEqual([]);
+    expect(container.querySelector('[data-testid="bot-settings-tools"]')?.textContent).toContain(
+      "No matches",
+    );
+    searchTools("");
+    expect(shownTools()).toHaveLength(BUILTIN_TOOL_NAMES.length);
+  });
+
+  it("finds list_files when LIST is typed in a Turkish-locale browser", async () => {
+    const lowerInLocale = String.prototype.toLocaleLowerCase;
+    // Act as a Turkish browser: locale-default lowercasing turns "I" into dotless "ı".
+    const turkish = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (
+      this: string,
+      locales?: Intl.LocalesArgument,
+    ) {
+      return lowerInLocale.call(this, locales ?? "tr-TR");
+    });
+    try {
+      expect("LIST".toLocaleLowerCase()).toBe("lıst");
+      await renderSettings(vi.fn(async () => undefined));
+
+      searchTools("LIST");
+
+      const shown = [
+        ...container.querySelectorAll('[data-testid="bot-settings-tools"] [role="switch"]'),
+      ].map((toggle) => toggle.id.split("-tool-")[1]);
+      expect(shown).toContain("list_files");
+    } finally {
+      turkish.mockRestore();
+    }
+  });
+
+  it("folds the built-in tools under their heading and opens them again when searching", async () => {
+    await renderSettings(vi.fn(async () => undefined));
+    const heading = [
+      ...container.querySelectorAll<HTMLButtonElement>('[data-testid="bot-settings-tools"] button'),
+    ].find((button) => button.textContent === "Built-in tools");
+    if (!heading) throw new Error("Missing Built-in tools heading");
+    expect(heading.getAttribute("aria-expanded")).toBe("true");
+
+    await act(async () => heading.click());
+    expect(heading.getAttribute("aria-expanded")).toBe("false");
+
+    searchTools("web");
+    expect(heading.getAttribute("aria-expanded")).toBe("true");
   });
 });
 

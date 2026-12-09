@@ -23,6 +23,8 @@ import {
 } from "./integration-settings.js";
 import {
   BotMcpServerSchema,
+  BotMcpToolSchema,
+  BotMcpToolServerSchema,
   McpDefaultOAuthClientInput,
   McpDefaultOAuthClientsSchema,
   McpRemoteEndpointSchema,
@@ -336,6 +338,27 @@ export const integrationsRpc = {
         .output(MessagingAgentConnectionSchema),
       revoke: oc.input(z.object({ connectionId: Id })).output(z.object({ ok: z.literal(true) })),
     },
+  },
+  /** A bot's MCP tool switches, each person's own: which tools of each server the bot sees in
+   * the runs that person starts. */
+  botMcpTools: {
+    /** The servers the bot gets in the viewer's runs, by the check runs use, with the
+     * viewer's tool switches for each. */
+    servers: oc.input(botId).output(z.array(BotMcpToolServerSchema)),
+    /** Every tool of one of those servers, for its switches. Organization members included. */
+    tools: oc.input(z.object({ botId: Id, serverId: Id })).output(z.array(BotMcpToolSchema)),
+    /** Sets the viewer's tool switches for one bot and one server, leaving every other server
+     * and person as they are. Never gives the bot a server it does not already get. */
+    set: oc
+      .input(
+        z.object({
+          botId: Id,
+          serverId: Id,
+          allowAllTools: z.boolean(),
+          allowedTools: z.array(z.string().min(1).max(200)).max(500).default([]),
+        }),
+      )
+      .output(BotMcpToolServerSchema),
   },
   approvalRules: {
     list: oc.input(settingsScopeInput.optional()).output(z.array(ActionApprovalRuleSchema)),

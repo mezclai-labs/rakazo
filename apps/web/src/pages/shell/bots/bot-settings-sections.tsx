@@ -1,14 +1,30 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { ComputerMode, ConversationMode, ThinkingLevel } from "@rakazo/contracts";
+import type {
+  BuiltinToolName,
+  ComputerMode,
+  ConversationMode,
+  ThinkingLevel,
+} from "@rakazo/contracts";
 import {
   BOT_COMPUTER_MODES,
   BOT_DESCRIPTION_MAX_LENGTH,
   BUILTIN_TOOL_NAMES,
+  disabledBuiltinToolSet,
 } from "@rakazo/contracts";
 import type { ChatModelChoice } from "@rakazo/core";
 import { thinkingLevelLabel } from "@rakazo/i18n/thinking-level";
-import { Button, OptionSelect, SectionHeading, Switch, Textarea, Toggle } from "@rakazo/ui-web";
-import { X } from "lucide-react";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  ListSearchInput,
+  OptionSelect,
+  SectionHeading,
+  Switch,
+  Textarea,
+  Toggle,
+} from "@rakazo/ui-web";
+import { ChevronDown } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import { useState } from "react";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
@@ -274,58 +290,91 @@ export function DescriptionGroup({
   );
 }
 
+/**
+ * Every built-in tool with its own switch, in a foldable group under one tool search, and below
+ * it whatever `after` renders for the same search (the bot's MCP servers).
+ */
 export function ToolsGroup({
   ids,
   disabledBuiltinTools,
-  onDisable,
-  onEnable,
+  onToolChange,
+  after,
 }: {
   ids: string;
-  disabledBuiltinTools: string[];
-  onDisable: (name: string) => void;
-  onEnable: (name: string) => void;
+  disabledBuiltinTools: readonly string[];
+  onToolChange: (name: BuiltinToolName, enabled: boolean) => void;
+  after?: (needle: string) => ReactNode;
 }) {
   const { t } = useLingui();
+  const [query, setQuery] = useState("");
+  const disabled = disabledBuiltinToolSet(disabledBuiltinTools);
+  // Tool names and labels are ASCII. A locale-aware lowercase would turn "I" into Turkish "ı".
+  const needle = query.trim().toLowerCase();
+  const shown = needle
+    ? BUILTIN_TOOL_NAMES.filter(
+        (name) => name.includes(needle) || humanizeTool(name).toLowerCase().includes(needle),
+      )
+    : BUILTIN_TOOL_NAMES;
   return (
     <PanelSection label={t`Tools`}>
-      <section data-testid="bot-settings-tools">
-        <div className="space-y-2 [&>*]:mt-0">
-          <div>
-            <OptionSelect
-              id={`${ids}-disabled-tools`}
-              aria-label={t`Disable a tool`}
-              value=""
-              onValueChange={(name) => {
-                if (name) onDisable(name);
-              }}
-              options={[
-                { value: "", label: t`Disable a tool` },
-                ...BUILTIN_TOOL_NAMES.filter((name) => !disabledBuiltinTools.includes(name)).map(
-                  (name) => ({ value: name, label: humanizeTool(name) }),
-                ),
-              ]}
-            />
-          </div>
-          {disabledBuiltinTools.map((toolName) => (
-            <div
-              key={toolName}
-              className="flex min-h-11 items-center justify-between gap-3 text-body"
-            >
-              <span>{humanizeTool(toolName)}</span>
-              <Button
-                id={`${ids}-disabled-${toolName}`}
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t`Enable ${humanizeTool(toolName)}`}
-                title={t`Enable ${humanizeTool(toolName)}`}
-                onClick={() => onEnable(toolName)}
-              >
-                <X className="size-4" />
-              </Button>
-            </div>
-          ))}
-        </div>
-      </section>
+      <div data-testid="bot-settings-tools" className="space-y-2">
+        <ListSearchInput
+          query={query}
+          setQuery={setQuery}
+          label={t`Search tools`}
+          placeholder={t`Search`}
+        />
+        <ToolList label={<Trans>Built-in tools</Trans>} searching={needle !== ""}>
+          {shown.length ? (
+            shown.map((name) => (
+              <SwitchRow
+                key={name}
+                id={`${ids}-tool-${name}`}
+                label={humanizeTool(name)}
+                checked={!disabled.has(name)}
+                onChange={(enabled) => onToolChange(name, enabled)}
+              />
+            ))
+          ) : (
+            <p className="py-3 text-body-sm text-muted-foreground">
+              <Trans>No matches</Trans>
+            </p>
+          )}
+        </ToolList>
+        {after?.(needle)}
+      </div>
     </PanelSection>
+  );
+}
+
+/** One foldable group of tools. A search opens it so its matches are never hidden. */
+function ToolList({
+  label,
+  searching,
+  children,
+}: {
+  label: ReactNode;
+  searching: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(true);
+  const [wasSearching, setWasSearching] = useState(searching);
+  if (searching !== wasSearching) {
+    setWasSearching(searching);
+    if (searching) setOpen(true);
+  }
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="flex min-h-10 w-full items-center gap-1 rounded-sm text-body font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        {label}
+        <ChevronDown
+          aria-hidden="true"
+          className={`size-3.5 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent hiddenUntilFound>
+        <SettingsCard>{children}</SettingsCard>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

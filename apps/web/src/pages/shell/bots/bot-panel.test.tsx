@@ -3,6 +3,7 @@
 import { i18n } from "@lingui/core";
 import { ORPCError } from "@orpc/client";
 import type { Bot, BotAvatarSet } from "@rakazo/contracts";
+import { BUILTIN_TOOL_NAMES } from "@rakazo/contracts";
 import { flush } from "@rakazo/core/test-async";
 import type * as UiWeb from "@rakazo/ui-web";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -32,6 +33,8 @@ vi.mock("../../../lib/query/rpc", () => {
       list: vi.fn().mockResolvedValue([]),
     },
     me: vi.fn().mockResolvedValue(null),
+    // The bot gets no MCP server, so only built-in tools have switches.
+    botMcpTools: { servers: vi.fn(async () => []) },
     spacePolicy: {
       get: vi.fn(async () => ({
         model: null,
@@ -77,6 +80,9 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => {
     AlertDialogFooter: original.AlertDialogFooter,
     AlertDialogHeader: original.AlertDialogHeader,
     AlertDialogTitle: original.AlertDialogTitle,
+    Collapsible: original.Collapsible,
+    CollapsibleContent: original.CollapsibleContent,
+    CollapsibleTrigger: original.CollapsibleTrigger,
     Switch: ({
       onCheckedChange,
       checked,
@@ -329,13 +335,22 @@ it("shows the profile and folds the settings away", async () => {
   expect(settingsButton().getAttribute("aria-expanded")).toBe("true");
   expect(settings.hidden).toBe(false);
   expect(settings.querySelector('textarea[id$="-instructions"]')).not.toBeNull();
-  expect(settings.querySelector('[data-testid="bot-settings-tools"]')).toBeNull();
   const card = settings.firstElementChild!;
   expect(
     [...card.querySelectorAll('label, button[id$="-model"]')].map(
       (node) => node.firstChild?.textContent,
     ),
   ).toEqual(["Model", "Notifications", "Own computer"]);
+});
+
+it("lists every built-in tool switched on in Settings for a bot with no tool turned off", async () => {
+  await render("Billing", { disabledBuiltinTools: [] });
+  await openSettings();
+  const tools = container.querySelector('[data-testid="bot-settings-tools"]')!;
+  const switches = [...tools.querySelectorAll('[role="switch"]')];
+  expect(switches).toHaveLength(BUILTIN_TOOL_NAMES.length);
+  expect(switches.every((toggle) => toggle.getAttribute("aria-checked") === "true")).toBe(true);
+  expect(tools.textContent).toContain("Built-in tools");
 });
 
 it("asks once before switching who sees the bot's chats", async () => {
