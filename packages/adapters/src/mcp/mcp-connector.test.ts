@@ -3623,6 +3623,68 @@ describe("MCP connector session cache", () => {
   });
 });
 
+describe("MCP connector per-person tool switches", () => {
+  it("shows each person's run only the tools that person switched on for the bot, and refuses the others when called", async () => {
+    const state = {
+      failNext: false,
+      initializations: 0,
+      calls: [] as string[],
+      tools: ["send_email", "read_inbox"].map((name) => ({
+        name,
+        inputSchema: { type: "object" },
+      })),
+    };
+    vi.stubGlobal("fetch", mcpFetch(state));
+    // Person A allows only send_email for the bot. Person B allows only read_inbox.
+    const switches: Record<string, string[]> = { a: ["send_email"], b: ["read_inbox"] };
+    const prisma = {
+      mcpServer: NO_SHARED_SERVERS,
+      spacePolicy: { findUnique: async () => null },
+      botMcpServer: {
+        findMany: vi.fn(async ({ where }: { where: { userId: string } }) => [
+          {
+            ...ASSIGNMENT,
+            userId: where.userId,
+            allowAllTools: false,
+            allowedTools: switches[where.userId],
+          },
+        ]),
+        findFirst: vi.fn(async ({ where }: { where: { userId: string } }) => ({
+          ...ASSIGNMENT,
+          userId: where.userId,
+          allowAllTools: false,
+          allowedTools: switches[where.userId],
+        })),
+      },
+    };
+    const connector = new McpConnector(prisma as never, {} as never, { network: TEST_NETWORK });
+    const contextFor = (userId: string) =>
+      ({ spaceId: "w1", userId, botId: "bot-1", signal: new AbortController().signal }) as never;
+    try {
+      expect((await connector.discoverTools(contextFor("a"))).map((tool) => tool.name)).toEqual([
+        "mcp__demo__send_email",
+      ]);
+      expect((await connector.discoverTools(contextFor("b"))).map((tool) => tool.name)).toEqual([
+        "mcp__demo__read_inbox",
+      ]);
+      const events: Array<{ type: string }> = [];
+      for await (const event of connector.execute(
+        {
+          tool: "mcp__demo__send_email",
+          args: {},
+          route: { connectorId: "mcp", resourceId: SERVER.id, toolName: "send_email" },
+        } as never,
+        contextFor("b"),
+      ))
+        events.push(event as { type: string });
+      expect(events).toEqual([{ type: "error", message: "MCP tool is not assigned to this bot" }]);
+      expect(state.calls).not.toContain("send_email");
+    } finally {
+      await connector.close();
+    }
+  });
+});
+
 describe("MCP connector tool list cache", () => {
   const context = {
     spaceId: "w1",

@@ -17,7 +17,7 @@ export function mcpToolAllowed(
 }
 
 /** A server every agent may use acts as an assignment that allows all its tools. */
-export function sharedMcpAssignment<Server extends { id: string }>(server: Server) {
+function sharedMcpAssignment<Server extends { id: string }>(server: Server) {
   return { serverId: server.id, allowAllTools: true, allowedTools: [] as unknown, server };
 }
 
@@ -43,6 +43,48 @@ export async function currentMcpAssignment(
       .findFirst({ where: { ...usable, id: serverId, allBots: true } })
       .then((server) => (server ? sharedMcpAssignment(server) : null)))
   );
+}
+
+type AssignmentDb = Pick<PrismaClient, "botMcpServer" | "mcpServer" | "spacePolicy">;
+
+/**
+ * The MCP servers a bot gets for the person running it, each with that person's tool switches.
+ * These are the servers chosen for the bot, plus the servers every bot may use that this person
+ * has no row for on this bot. A member's own server can use the same slug as an organization's
+ * server. Then the organization's server is left out until one of the two is renamed. Runs list
+ * tools from this, so anything that shows a bot's servers must use it too.
+ */
+export async function listBotMcpAssignments(
+  prisma: AssignmentDb,
+  context: { spaceId: string; userId: string; botId: string },
+) {
+  const usable = await usableMcpServerIn(prisma, context);
+  const [assigned, shared] = await Promise.all([
+    prisma.botMcpServer.findMany({
+      where: {
+        botId: context.botId,
+        spaceId: context.spaceId,
+        userId: context.userId,
+        // A server no longer available in this space stays assigned but unused until it is again.
+        server: usable,
+      },
+      include: { server: true },
+    }),
+    prisma.mcpServer.findMany({
+      where: {
+        ...usable,
+        allBots: true,
+        assignments: {
+          none: { botId: context.botId, spaceId: context.spaceId, userId: context.userId },
+        },
+      },
+    }),
+  ]);
+  const all = [...assigned, ...shared.map(sharedMcpAssignment)];
+  const ownSlugs = new Set(
+    all.filter((item) => !item.server.organizationId).map((item) => item.server.slug),
+  );
+  return all.filter((item) => !item.server.organizationId || !ownSlugs.has(item.server.slug));
 }
 
 /**

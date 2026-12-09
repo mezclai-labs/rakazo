@@ -410,3 +410,21 @@ export const BotMcpServerSchema = z.object({
   updatedAt: z.string(),
 });
 export type BotMcpServer = z.infer<typeof BotMcpServerSchema>;
+
+/** A server a bot gets in this person's runs, with this person's switches for its tools. */
+export const BotMcpToolServerSchema = z.object({
+  serverId: Id,
+  name: z.string(),
+  /** The organization's server, which every member's bots can use. */
+  organization: z.boolean(),
+  /** True when every bot can use the server. False when it was chosen for this bot. */
+  allBots: z.boolean(),
+  /** Every tool, including ones the server adds later. */
+  allowAllTools: z.boolean(),
+  /** With `allowAllTools` off, the only tools the bot sees, by the server's own names. */
+  allowedTools: z.array(z.string().min(1).max(200)),
+});
+export type BotMcpToolServer = z.infer<typeof BotMcpToolServerSchema>;
+
+/** A tool as the server offers it, under the name a bot's switches use. */
+export const BotMcpToolSchema = z.object({ name: z.string(), description: z.string() });
