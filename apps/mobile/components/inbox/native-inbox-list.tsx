@@ -12,6 +12,8 @@ export type NativeInboxListProps<Item> = {
   /** Shown in place of the rows while there are none. */
   empty?: ReactNode;
   footer?: ReactNode;
+  /** Room inside the list for the floating navigation bar, if it covers the top. */
+  topInset: number;
   /** Horizontal safe-area insets for the pane the list fills. */
   sideInsets: { left: number; right: number };
   /** The width of the screen or pane the list fills; rows follow it when it changes. */

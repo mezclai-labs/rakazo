@@ -5,6 +5,7 @@ import { useNavigation, useRouter } from "expo-router";
 import type { ReactNode } from "react";
 import { useLayoutEffect } from "react";
 import { useUiLocale } from "../i18n/i18n";
+import { useTopBarInset } from "../layout/floating-header";
 import { WORKSPACE_APP_META } from "../navigation/workspace-apps";
 import type { CreateAction } from "./create-chooser";
 import { createMenuItems } from "./create-chooser";
@@ -36,9 +37,10 @@ export function useInboxHeader({
   const router = useRouter();
   const { t, i18n } = useLingui();
   const locale = useUiLocale();
+  const signedIn = ready && hasSession;
+  const topInset = useTopBarInset(headerTitle !== undefined);
   useLayoutEffect(() => {
     if (!nativeHeader) return;
-    const signedIn = ready && hasSession;
     const appsMenu =
       workspaceApps.length > 0
         ? [
@@ -106,8 +108,7 @@ export function useInboxHeader({
   }, [
     nativeHeader,
     navigation,
-    ready,
-    hasSession,
+    signedIn,
     activityMode,
     toggleActivityMode,
     runCreateAction,
@@ -117,4 +118,5 @@ export function useInboxHeader({
     t,
     locale,
   ]);
+  return nativeHeader && signedIn ? topInset : 0;
 }

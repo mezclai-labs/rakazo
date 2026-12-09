@@ -21,7 +21,7 @@ import type { AvatarViewport } from "../../lib/bots/avatar-life";
 import type { InboxSignal } from "../../lib/inbox/offscreen-unreads";
 import { offscreenUnreads } from "../../lib/inbox/offscreen-unreads";
 import { readableGutters } from "../../lib/layout/adaptive-layout";
-import { useFloatingHeaderInset, useTopBarInset } from "../../lib/layout/floating-header";
+import { useFloatingHeaderInset } from "../../lib/layout/floating-header";
 import { native } from "../../lib/native/native";
 import { canScrollNativeList, scrollNativeListToRow } from "../../lib/native/native-list-scroll";
 import { NativeInsetList } from "../native/native-inset-list";
@@ -111,6 +111,7 @@ export function NativeInboxList<Item>({
   header,
   empty,
   footer,
+  topInset,
   sideInsets,
   width,
   avatarViewport,
@@ -122,7 +123,6 @@ export function NativeInboxList<Item>({
   const hostRef = useRef(null);
   const openSwipe = useRef<OpenSwipe | null>(null);
   const floatingHeader = useFloatingHeaderInset() > 0;
-  const headerInset = useTopBarInset();
   const { bottom } = useSafeAreaInsets();
   const visibility = useVisibleRows(avatarViewport);
   const column = readableGutters(width, sideInsets);
@@ -169,7 +169,7 @@ export function NativeInboxList<Item>({
     ) : null;
   const showEmpty = data.length === 0 && Boolean(empty);
   // The list's rows in order, as its collection view numbers them: spacer, header, empty, items.
-  const firstItemRow = (headerInset > 0 ? 1 : 0) + (header ? 1 : 0) + (showEmpty ? 1 : 0);
+  const firstItemRow = (topInset > 0 ? 1 : 0) + (header ? 1 : 0) + (showEmpty ? 1 : 0);
   const list = (
     <NativeInsetList
       hostRef={hostRef}
@@ -183,7 +183,7 @@ export function NativeInboxList<Item>({
         }),
       ]}
     >
-      {spacer("top", headerInset)}
+      {spacer("top", topInset)}
       {/* Rows wait for the measured width: one laid out before it keeps its first size. */}
       {rowWidth === undefined ? null : (
         <>
@@ -237,7 +237,7 @@ export function NativeInboxList<Item>({
             keys={data.map(keyExtractor)}
             signals={signals}
             viewport={avatarViewport}
-            topInset={headerInset}
+            topInset={topInset}
             bottomInset={bottom + bottomBar}
             onJump={(index) => {
               openSwipe.current?.close();

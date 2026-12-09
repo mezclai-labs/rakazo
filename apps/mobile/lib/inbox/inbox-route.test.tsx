@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { HeaderHeightContext } from "expo-router/react-navigation";
 import type { CSSProperties, ReactNode } from "react";
 import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
@@ -19,6 +20,7 @@ type HeaderItem = {
 /** The header options these tests read back from the mocked navigation. */
 type HeaderOptions = {
   headerShown?: boolean;
+  headerTitle?: () => ReactNode;
   headerTransparent?: boolean;
   headerStyle?: { backgroundColor: string };
   unstable_headerRightItems?: () => HeaderItem[];
@@ -48,6 +50,11 @@ vi.mock("expo-router", () => {
   const router = { push: home.push };
   return { useNavigation: () => navigation, useRouter: () => router };
 });
+vi.mock("expo-router/react-navigation", async () => {
+  const { createContext } = await import("react");
+  return { HeaderHeightContext: createContext<number | undefined>(undefined) };
+});
+vi.mock("../native/native-controls", () => ({ iosAtLeast: () => true }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => home.insets }));
 vi.mock("../appearance/material-icons", () => ({ materialIcons: {} }));
 vi.mock("../appearance/appearance", () => ({ mobileTokens: () => ({}) }));
@@ -66,16 +73,23 @@ vi.mock("../../components/thread/header/chat-route-header", () => ({
 const toggleActivityMode = vi.fn();
 const runCreateAction = vi.fn();
 
-function Inbox({ embedded = false }: { embedded?: boolean }) {
-  useInboxHeader({
+function Inbox({
+  embedded = false,
+  headerTitle,
+}: {
+  embedded?: boolean;
+  headerTitle?: () => ReactNode;
+}) {
+  const topInset = useInboxHeader({
     nativeHeader: !embedded,
     ready: true,
     hasSession: true,
     activityMode: false,
     toggleActivityMode,
     runCreateAction,
+    headerTitle,
   });
-  return <p>{embedded ? "Embedded inbox" : "Compact inbox"}</p>;
+  return <p data-top-inset={topInset}>{embedded ? "Embedded inbox" : "Compact inbox"}</p>;
 }
 
 let root: Root;
@@ -84,6 +98,7 @@ let container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   home.options = { headerShown: false };
+  home.insets = { top: 20, bottom: 30, left: 0, right: 12 };
   home.setOptions.mockReset();
   home.setOptions.mockImplementation((next: HeaderOptions) => {
     home.options = { ...home.options, ...next };
@@ -134,6 +149,32 @@ it.each([false, true])(
     }
   },
 );
+
+it("clears a custom title with a side status column only while the title overlays the list", () => {
+  home.insets = { top: 0, bottom: 22, left: 0, right: 84 };
+  const headerTitle = () => <button type="button">https://server.example</button>;
+  const render = (embedded: boolean, title?: typeof headerTitle) => {
+    act(() =>
+      root.render(
+        <HeaderHeightContext.Provider value={44}>
+          <Inbox embedded={embedded} headerTitle={title} />
+        </HeaderHeightContext.Provider>,
+      ),
+    );
+    return container.querySelector("p")?.dataset.topInset;
+  };
+
+  expect(render(false, headerTitle)).toBe("44");
+  expect(home.options.headerTitle).toBe(headerTitle);
+  expect(render(true, headerTitle)).toBe("0");
+  expect(render(false, headerTitle)).toBe("44");
+  expect(render(false)).toBe("0");
+  expect(home.options.headerTitle).toBeUndefined();
+
+  // In portrait without a side status column, the buttons still occupy the top bar.
+  home.insets = { top: 62, bottom: 22, left: 0, right: 0 };
+  expect(render(false)).toBe("44");
+});
 
 it("leaves the navigation bar alone from the embedded inbox", () => {
   act(() => root.render(<Inbox embedded />));
