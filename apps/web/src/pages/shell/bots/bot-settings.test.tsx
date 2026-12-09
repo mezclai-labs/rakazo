@@ -35,6 +35,8 @@ vi.mock("../../../lib/query/rpc", () => {
     },
     // This server receives no email, so the panel offers no address.
     bots: { emailAddress: vi.fn(async () => null), get: vi.fn(async () => bot) },
+    // The bot gets no MCP server, so only built-in tools have switches.
+    botMcpTools: { servers: vi.fn(async () => []) },
   };
   return {
     rpc,

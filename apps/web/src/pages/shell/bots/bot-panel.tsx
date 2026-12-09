@@ -43,6 +43,7 @@ import { useLab } from "../../../lib/use-lab";
 import { ROUTINE_PREVIEW_COUNT, RoutineList } from "../../routines/RoutineList";
 import { PanelHeader } from "../panel-header";
 import { AvatarStudioPopover } from "./avatar-studio-popover";
+import { BotMcpToolSections } from "./bot-mcp-tools";
 import {
   ConversationModeRow,
   DescriptionGroup,
@@ -853,6 +854,7 @@ export function BotSettings({
               ids={ids}
               disabledBuiltinTools={disabledBuiltinTools}
               onToolChange={setBuiltinToolEnabled}
+              after={(needle) => <BotMcpToolSections ids={ids} botId={bot.id} needle={needle} />}
             />
           </div>
         </div>

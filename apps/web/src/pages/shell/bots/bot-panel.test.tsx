@@ -33,6 +33,8 @@ vi.mock("../../../lib/query/rpc", () => {
       list: vi.fn().mockResolvedValue([]),
     },
     me: vi.fn().mockResolvedValue(null),
+    // The bot gets no MCP server, so only built-in tools have switches.
+    botMcpTools: { servers: vi.fn(async () => []) },
     spacePolicy: {
       get: vi.fn(async () => ({
         model: null,

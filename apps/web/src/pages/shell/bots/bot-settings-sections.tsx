@@ -290,15 +290,20 @@ export function DescriptionGroup({
   );
 }
 
-/** Every built-in tool with its own switch, in a foldable group under one tool search. */
+/**
+ * Every built-in tool with its own switch, in a foldable group under one tool search, and below
+ * it whatever `after` renders for the same search (the bot's MCP servers).
+ */
 export function ToolsGroup({
   ids,
   disabledBuiltinTools,
   onToolChange,
+  after,
 }: {
   ids: string;
   disabledBuiltinTools: readonly string[];
   onToolChange: (name: BuiltinToolName, enabled: boolean) => void;
+  after?: (needle: string) => ReactNode;
 }) {
   const { t } = useLingui();
   const [query, setQuery] = useState("");
@@ -336,6 +341,7 @@ export function ToolsGroup({
             </p>
           )}
         </ToolList>
+        {after?.(needle)}
       </div>
     </PanelSection>
   );
