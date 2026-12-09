@@ -132,7 +132,11 @@ export * from "./mcp/mcp-emulator.js";
 export * from "./mcp/mcp-server-health.js";
 export * from "./mcp/mcp-server-removal.js";
 export * from "./mcp/mcp-server-tool.js";
-export { mcpToolName } from "./mcp/mcp-tool-permissions.js";
+export {
+  listBotMcpAssignments,
+  mcpToolName,
+  organizationToolAllowed,
+} from "./mcp/mcp-tool-permissions.js";
 export * from "./mcp/mcp-transport.js";
 export * from "./mcp/oauth/mcp-oauth.js";
 export * from "./mcp/oauth/mcp-oauth-default-clients.js";
