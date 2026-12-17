@@ -2,13 +2,18 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import type {
   Bot,
   BotAvatarSet,
+  BuiltinToolName,
   ComputerMode,
   ConversationMode,
   ModelCatalogEntry,
   ReplyMode,
   ThinkingLevel,
 } from "@rakazo/contracts";
-import { BOT_NAME_MAX_LENGTH, isBuiltinToolName, resolveBotAvatarSet } from "@rakazo/contracts";
+import {
+  BOT_NAME_MAX_LENGTH,
+  disabledBuiltinToolSet,
+  resolveBotAvatarSet,
+} from "@rakazo/contracts";
 import { botModelKey, botModelState, composerDraftKey } from "@rakazo/core";
 import { localizeModelEntry } from "@rakazo/i18n/model-provider";
 import {
@@ -39,6 +44,7 @@ import { ROUTINE_PREVIEW_COUNT, RoutineList } from "../../routines/RoutineList";
 import { PanelHeader } from "../panel-header";
 import { AvatarStudioPopover } from "./avatar-studio-popover";
 import { BotAccessSection } from "./bot-access-section";
+import { BotMcpToolSections } from "./bot-mcp-tools";
 import {
   ConversationModeRow,
   DescriptionGroup,
@@ -183,7 +189,6 @@ export function BotSettings({
     dailyCheckIns: bot.dailyCheckIns === false,
     crossSpaceCommunication: bot.crossSpaceCommunication === false,
     fleetManagement: !bot.fleetManagement,
-    tools: (bot.disabledBuiltinTools ?? []).length > 0,
     replyMode: bot.replyMode === "messages",
   };
   // Once shown, a row stays, so newer bot data can reveal one but never hide one mid-edit.
@@ -194,7 +199,6 @@ export function BotSettings({
     crossSpaceCommunication:
       changedBefore.crossSpaceCommunication || changedNow.crossSpaceCommunication,
     fleetManagement: changedBefore.fleetManagement || changedNow.fleetManagement,
-    tools: changedBefore.tools || changedNow.tools,
     replyMode: changedBefore.replyMode || changedNow.replyMode,
   };
   if (
@@ -502,13 +506,13 @@ export function BotSettings({
   }
   executeSaveRef.current = executeSave;
 
-  function disableBuiltinTool(raw: string) {
-    const name = raw.trim();
-    if (!name) return;
-    if (!isBuiltinToolName(name)) return;
+  function setBuiltinToolEnabled(name: BuiltinToolName, enabled: boolean) {
     setError(null);
-    if (disabledBuiltinTools.includes(name)) return;
-    const next = [...disabledBuiltinTools, name];
+    if (disabledBuiltinToolSet(disabledBuiltinTools).has(name) !== enabled) return;
+    // Turning a tool on also drops any retired name that still turns it off.
+    const next = enabled
+      ? disabledBuiltinTools.filter((entry) => !disabledBuiltinToolSet([entry]).has(name))
+      : [...disabledBuiltinTools, name];
     setDisabledBuiltinTools(next);
     void enqueueSave({ disabledBuiltinTools: next });
   }
@@ -883,19 +887,15 @@ export function BotSettings({
               onCommit={() => void enqueueSave()}
               disabled={!canEdit}
             />
-            {changed.tools ? (
-              <ToolsGroup
-                ids={ids}
-                disabledBuiltinTools={disabledBuiltinTools}
-                disabled={!canEdit}
-                onDisable={disableBuiltinTool}
-                onEnable={(toolName) => {
-                  const next = disabledBuiltinTools.filter((entry) => entry !== toolName);
-                  setDisabledBuiltinTools(next);
-                  void enqueueSave({ disabledBuiltinTools: next });
-                }}
-              />
-            ) : null}
+            <ToolsGroup
+              ids={ids}
+              disabledBuiltinTools={disabledBuiltinTools}
+              disabled={!canEdit}
+              onToolChange={setBuiltinToolEnabled}
+              after={(needle) => (
+                <BotMcpToolSections ids={ids} botId={bot.id} needle={needle} disabled={!canEdit} />
+              )}
+            />
           </div>
         </div>
         {error ? <p className="mt-2 text-body-sm text-destructive">{error}</p> : null}

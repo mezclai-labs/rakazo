@@ -719,6 +719,7 @@ describe("MCP connector managed stdio launch", () => {
           message: null,
           toolCount: 1,
           tools: [{ name: "hello", description: "hello", approvalKey: "mcp__mail__hello" }],
+          offered: [{ name: "hello", description: "hello" }],
         });
         expect(close).toHaveBeenCalledTimes(1);
         expect(await connector.reapIdle(Number.MAX_SAFE_INTEGER)).toBe(0);

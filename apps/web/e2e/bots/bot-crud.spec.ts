@@ -184,7 +184,10 @@ test("bot creation, editing, and deletion persist", async ({ page }, testInfo) =
     "Manage other bots",
   ])
     await expect(settings.getByRole("switch", { name, exact: true })).toHaveCount(0);
-  await expect(settings.getByLabel("Disable a tool")).toHaveCount(0);
+  // Built-in tools always show, each switched on until the bot turns it off.
+  const tools = settings.getByTestId("bot-settings-tools");
+  await expect(tools.getByRole("switch", { name: "Web search", exact: true })).toBeChecked();
+  await expect(tools.getByRole("switch", { name: "Remember", exact: true })).toBeChecked();
   await captureScreenshot(page, testInfo, "bot-settings-sections-advanced");
   await rpc(page, "scratchpad/create", {
     botId: deletedBotPath.split("/").at(-1),
@@ -224,14 +227,30 @@ test("bot creation, editing, and deletion persist", async ({ page }, testInfo) =
   await workRows.first().hover();
   await workRows.first().getByRole("button", { name: "Remove" }).click();
   await expect(openWork).toHaveCount(0);
-  // A bot that already has a tool turned off shows its tools, to turn it back on.
+  // Turning a tool off saves at once and stays off after a reload.
+  const webSearch = tools.getByRole("switch", { name: "Web search", exact: true });
+  await openBotSettings(page);
+  await tools.getByRole("textbox", { name: "Search tools" }).fill("web s");
+  await expect(tools.getByRole("switch")).toHaveCount(1);
+  const toolSaved = page.waitForResponse(
+    (response) => response.url().includes("/rpc/bots/update") && response.ok(),
+  );
+  await webSearch.press("Space");
+  await toolSaved;
+  await expect(webSearch).not.toBeChecked();
+  await page.reload();
+  await openBotSettings(page);
+  await expect(webSearch).not.toBeChecked();
+  await expect(tools.getByRole("switch", { name: "Web fetch", exact: true })).toBeChecked();
+  // A change made outside the panel shows once the bot is read again.
   await rpc(page, "bots/update", {
     botId: deletedBotPath.split("/").at(-1),
-    disabledBuiltinTools: ["web_search"],
+    disabledBuiltinTools: ["web_search", "web_fetch"],
   });
   await page.reload();
   await openBotSettings(page);
-  await expect(settings.getByRole("button", { name: "Enable Web search" })).toBeVisible();
+  await expect(tools.getByRole("switch", { name: "Web fetch", exact: true })).not.toBeChecked();
+  await webSearch.scrollIntoViewIfNeeded();
   await captureScreenshot(page, testInfo, "27c-disabled-builtin-tools");
   await expect(modelRow).toBeVisible();
   await captureScreenshot(page, testInfo, "27a-bot-settings-model");

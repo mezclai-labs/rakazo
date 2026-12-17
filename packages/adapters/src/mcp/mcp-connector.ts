@@ -9,7 +9,6 @@ import type {
 } from "@rakazo/adapter-kit";
 import { mcpApprovalProvider } from "@rakazo/core";
 import type { McpServer, PrismaClient } from "@rakazo/db";
-import { usableMcpServerIn } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { sanitizedError } from "@rakazo/logging/monitoring";
 import { catalogToolPrefix } from "../approvals/approval-effect.js";
@@ -47,12 +46,12 @@ import type { McpServerHealthUpdate } from "./mcp-server-health.js";
 import { withoutDuplicatedStructuredText } from "./mcp-structured-text.js";
 import {
   currentMcpAssignment,
+  listBotMcpAssignments,
   mcpContinuationApproval,
   mcpPermissionTools,
   mcpToolAllowed,
   mcpToolName,
   reportAllowlistDrift,
-  sharedMcpAssignment,
 } from "./mcp-tool-permissions.js";
 import type { McpSession } from "./mcp-transport.js";
 import type { McpOAuthBroker, OAuthMaterial } from "./oauth/mcp-oauth.js";
@@ -81,6 +80,9 @@ export {
 /** A probe's health plus, when the server answered, the tools it listed under their approval names. */
 export type McpServerProbe = McpServerHealthUpdate & {
   tools?: ReturnType<typeof mcpPermissionTools>;
+  /** Every tool the server offers under its own name, wrappers and continuations included, as
+   * a bot's tool switches name them. */
+  offered?: Array<{ name: string; description: string }>;
 };
 
 /** After a failed discovery, runs skip the server for this long, doubling up to the max. */
@@ -233,37 +235,12 @@ export class McpConnector implements ConnectorProvider {
     refresh: (serverId: string, slug: string) => boolean = () => false,
   ): Promise<ConnectorTool[]> {
     if (!context.botId) return [];
-    const usable = await usableMcpServerIn(this.prisma, context);
-    const [assigned, shared] = await Promise.all([
-      this.prisma.botMcpServer.findMany({
-        where: {
-          botId: context.botId,
-          spaceId: context.spaceId,
-          userId: context.userId,
-          // A server no longer available in this space stays assigned but unused until it is again.
-          server: usable,
-        },
-        include: { server: true },
-      }),
-      this.prisma.mcpServer.findMany({
-        where: {
-          ...usable,
-          allBots: true,
-          assignments: {
-            none: { botId: context.botId, spaceId: context.spaceId, userId: context.userId },
-          },
-        },
-      }),
-    ]);
-    const all = [...assigned, ...shared.map(sharedMcpAssignment)];
-    // Only a pinned watch can disambiguate same-slug servers by route.
-    const ownSlugs = new Set(
-      all.filter((item) => !item.server.organizationId).map((item) => item.server.slug),
-    );
-    const assignments = all.filter(
-      (item) =>
-        context.pinnedWatch || !item.server.organizationId || !ownSlugs.has(item.server.slug),
-    );
+    const assignments = await listBotMcpAssignments(this.prisma, {
+      spaceId: context.spaceId,
+      userId: context.userId,
+      botId: context.botId,
+      pinnedWatch: context.pinnedWatch,
+    });
     const catalogGroups = mcpCatalogGroups(assignments.map(({ server }) => server));
     const groups = await Promise.all(
       assignments.map(async (assignment): Promise<ConnectorTool[]> => {
@@ -759,6 +736,10 @@ export class McpConnector implements ConnectorProvider {
         observedAt: new Date(),
         toolCount: tools.length,
         tools: mcpPermissionTools(server, tools, peer),
+        offered: tools.map((tool) => ({
+          name: tool.name,
+          description: tool.description ?? tool.name,
+        })),
       };
     } catch (error) {
       if (this.sessions.isClosed) return { status: "unknown" };
