@@ -1,6 +1,11 @@
 import { listBotMcpAssignments, organizationToolAllowed } from "@rakazo/adapters";
 import { ClientError } from "@rakazo/core";
-import { assertEditableBotInSpace, canViewBot, IsolationError } from "@rakazo/db";
+import {
+  assertEditableBotInSpace,
+  canViewBot,
+  IsolationError,
+  withMcpApprovalTransaction,
+} from "@rakazo/db";
 import { markExpectedFailure } from "@rakazo/logging/hono";
 import { lockApprovalServers, lockMcpAssignments } from "../integrations/mcp-approval.js";
 import { botMcpToolServerDto, MCP_OAUTH_PENDING_MESSAGE } from "../integrations/mcp-servers.js";
@@ -63,7 +68,9 @@ export function botMcpToolRoutes(ctx: RouterContext) {
         const { actor } = context;
         const owner = { spaceId: actor.spaceId, userId: actor.userId };
         const allowedTools = input.allowAllTools ? [] : [...new Set(input.allowedTools)];
-        return deps.prisma.$transaction(async (tx) => {
+        // The same transaction as mcp.assignments.replace, which takes these locks too: a save that
+        // waits behind it, or behind agents or approve, gets the longer timeout and the retry.
+        return withMcpApprovalTransaction(deps.prisma, async (tx) => {
           // Like the bot's MCP server choice (mcp.assignments.replace): only someone who can
           // edit the bot changes its switches, even though the row is their own.
           const bot = await assertEditableBotInSpace(tx, actor, input.botId, {

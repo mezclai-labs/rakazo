@@ -7,7 +7,7 @@ import {
 } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
-import { createDb, Prisma, runAsSystem, runAsTenant } from "@rakazo/db";
+import { createDb, IsolationError, Prisma, runAsSystem, runAsTenant } from "@rakazo/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RouterDeps } from "../router.js";
 import { createRouter } from "../router.js";
@@ -323,7 +323,7 @@ describe.skipIf(!enabled)("Per-bot MCP tool switches (PostgreSQL)", () => {
           allowAllTools: true,
           allowedTools: [],
         }),
-      ).rejects.toThrow();
+      ).rejects.toBeInstanceOf(IsolationError);
       expect(
         (await rowsFor(ownerId)).filter(
           (row) => row.botId === botId && row.serverId === servers.otherBotOnly,
@@ -453,7 +453,7 @@ describe.skipIf(!enabled)("Per-bot MCP tool switches (PostgreSQL)", () => {
           allowAllTools: false,
           allowedTools: ["read_inbox"],
         }),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
     const rows = await runAsSystem("bot mcp tools fixture", () =>
       prisma.botMcpServer.count({ where: { botId: useOnlyBotId } }),
@@ -477,10 +477,10 @@ describe.skipIf(!enabled)("Per-bot MCP tool switches (PostgreSQL)", () => {
     );
     await runAsTenant(member, async () => {
       const api = client(member).botMcpTools;
-      await expect(api.servers({ botId: hiddenBotId })).rejects.toThrow();
+      await expect(api.servers({ botId: hiddenBotId })).rejects.toBeInstanceOf(IsolationError);
       await expect(
         api.tools({ botId: hiddenBotId, serverId: servers.organization }),
-      ).rejects.toThrow();
+      ).rejects.toBeInstanceOf(IsolationError);
       await expect(
         api.set({
           botId: hiddenBotId,
@@ -488,7 +488,7 @@ describe.skipIf(!enabled)("Per-bot MCP tool switches (PostgreSQL)", () => {
           allowAllTools: false,
           allowedTools: [],
         }),
-      ).rejects.toThrow();
+      ).rejects.toBeInstanceOf(IsolationError);
     });
     expect(probe).not.toHaveBeenCalled();
   });
